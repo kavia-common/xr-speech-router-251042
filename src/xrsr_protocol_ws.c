@@ -193,6 +193,8 @@ void xrsr_ws_nopoll_log(noPollCtx * ctx, noPollDebugLevel level, const char * lo
    args.function = XLOG_FUNCTION_NONE;
    args.line     = XLOG_LINE_NONE;
    args.id       = XLOG_MODULE_ID;
+   args.size_max = XLOG_BUF_SIZE_DEFAULT;
+
    switch(level) {
       case NOPOLL_LEVEL_DEBUG:    { args.level = XLOG_LEVEL_DEBUG; break; }
       case NOPOLL_LEVEL_INFO:     { args.level = XLOG_LEVEL_INFO;  break; }
