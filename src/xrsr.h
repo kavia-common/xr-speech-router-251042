@@ -23,6 +23,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <openssl/ssl.h>
 #include <uuid/uuid.h>
 #include <xr_timer.h>
 #include <xr_timestamp.h>
@@ -198,6 +199,15 @@ typedef enum {
    XRSR_RECV_EVENT_NONE              = 2,
    XRSR_RECV_EVENT_INVALID           = 3,
 } xrsr_recv_event_t;
+
+typedef enum {
+   XRSR_CERT_TYPE_NONE    = 0,
+   XRSR_CERT_TYPE_P12     = 1,
+   XRSR_CERT_TYPE_PEM     = 2,
+   XRSR_CERT_TYPE_X509    = 3,
+   XRSR_CERT_TYPE_INVALID = 4
+} xrsr_cert_type_t;
+
 /// @}
 
 /// @addtogroup XRSR_STRUCTS
@@ -214,6 +224,33 @@ typedef struct {
    const char *commit_id; ///< component's commit identifier
 } xrsr_version_info_t;
 
+typedef struct {
+   const char *filename;
+   const char *passphrase;
+} xrsr_cert_p12_t;
+
+typedef struct {
+   const char *filename_cert;
+   const char *filename_pkey;
+   const char *filename_chain;
+   const char *passphrase;
+} xrsr_cert_pem_t;
+
+typedef struct {
+   X509 *          x509;
+   EVP_PKEY *      pkey;
+   STACK_OF(X509) *chain;
+} xrsr_cert_x509_t;
+
+typedef struct {
+   xrsr_cert_type_t type;
+   union {
+   xrsr_cert_p12_t  p12;
+   xrsr_cert_pem_t  pem;
+   xrsr_cert_x509_t x509;
+   } cert;
+} xrsr_cert_t;
+
 /// @brief XRSR HTTP session configuration structure
 /// @details The HTTP session configuration data structure provides detailed information to be used in a connection using the HTTP/S protocols.
 typedef struct {
@@ -222,6 +259,9 @@ typedef struct {
    const char *        query_strs[XRSR_QUERY_STRING_QTY_MAX + 1]; ///< Pointer to an array of query string parameters.  Last element in the array must be NULL.
    uint32_t            keyword_begin;                             ///< Sample index at which keyword begins
    uint32_t            keyword_duration;                          ///< Duration of keyword, in samples
+   xrsr_cert_t         client_cert;                               ///< Client certificate to use for the connection
+   bool                host_verify;                               ///< Verify hostname matches certificate if not false
+   bool                ocsp_verify;                               ///< Verify certificate is not revoked via OCSP protocol if not false
 } xrsr_session_config_in_http_t;
 
 /// @brief XRSR websocket session configuration structure
@@ -231,6 +271,12 @@ typedef struct {
    const char *        query_strs[XRSR_QUERY_STRING_QTY_MAX + 1];   ///< Pointer to an array of query string parameters.  Last element in the array must be NULL.
    uint32_t            keyword_begin;                               ///< Sample index at which keyword begins
    uint32_t            keyword_duration;                            ///< Duration of keyword, in samples
+   xrsr_cert_t         client_cert;                                 ///< Client certificate to use for the connection
+   bool                host_verify;                                 ///< Verify hostname matches certificate if not false
+   bool                ocsp_verify;                                 ///< Verify certificate is not revoked via OCSP protocol if not false
+   bool                cert_expired_allow;                          ///< Allow expired certificates if not false
+   bool                cert_revoked_allow;                          ///< Allow revoked certificates if not false
+   bool                ocsp_expired_allow;                          ///< Allow expired OCSP responses if not false
    void *              app_config;                                  ///< Opaque application config
 } xrsr_session_config_in_ws_t;
 

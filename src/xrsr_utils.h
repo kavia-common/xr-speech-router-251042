@@ -36,6 +36,7 @@ const char *xrsr_power_mode_str(xrsr_power_mode_t power_mode);
 const char *xrsr_address_family_str(xrsr_address_family_t family);
 const char *xrsr_event_str(xrsr_event_t event);
 const char *xrsr_recv_event_str(xrsr_recv_event_t recv_event);
+const char *xrsr_cert_type_str(xrsr_cert_type_t type);
 
 #ifdef HTTP_ENABLED
 const char *xrsr_curlmcode_str(CURLMcode code);

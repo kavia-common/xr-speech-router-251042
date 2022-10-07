@@ -19,4 +19,4 @@ ltmain.sh
 m4/
 missing
 src/Makefile.in
-
+src/xrsr_protocol_http_log_filter.c

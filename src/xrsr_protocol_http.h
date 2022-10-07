@@ -28,6 +28,7 @@
 #include <string.h>
 #include <curl/curl.h>
 #include <sys/select.h>
+#include <xrsr_protocol_http_log_filter.h>
 
 #define XRSR_PROTOCOL_HTTP_BUFFER_SIZE_MAX (102400)
 #define XRSR_PROTOCOL_HTTP_URL_SIZE_MAX    (2048)
@@ -54,6 +55,7 @@ typedef struct {
    CURL                        *easy_handle;
    struct curl_slist           *chunk;
    bool                         debug;
+   bool                         log_filter_enabled;
    char                         write_buffer[XRSR_PROTOCOL_HTTP_BUFFER_SIZE_MAX];
    uint32_t                     write_buffer_index;
    rdkx_timer_id_t              timer_id_rsp;

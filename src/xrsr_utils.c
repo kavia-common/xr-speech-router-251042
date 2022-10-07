@@ -259,6 +259,17 @@ const char *xrsr_recv_event_str(xrsr_recv_event_t recv_event) {
    return(xrsr_invalid_return(recv_event));
 }
 
+const char *xrsr_cert_type_str(xrsr_cert_type_t type) {
+   switch(type) {
+      case XRSR_CERT_TYPE_NONE:    return("NONE");
+      case XRSR_CERT_TYPE_P12:     return("P12");
+      case XRSR_CERT_TYPE_PEM:     return("PEM");
+      case XRSR_CERT_TYPE_X509:    return("X509");
+      case XRSR_CERT_TYPE_INVALID: return("INVALID");
+   }
+   return(xrsr_invalid_return(type));
+}
+
 bool xrsr_url_parse(const char *url, xrsr_url_parts_t *url_parts) {
    if(url == NULL) {
       XLOGD_ERROR("NULL url");

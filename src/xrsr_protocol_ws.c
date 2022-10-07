@@ -22,8 +22,15 @@
 #include <stdio.h>
 #include <string.h>
 #include <mqueue.h>
+#include <openssl/ssl.h>
+#include <openssl/pkcs12.h>
+#include <openssl/ocsp.h>
 #include "xrsr_private.h"
 #include "xrsr_protocol_ws_sm.h"
+
+#define XRSR_WS_CIPHER_LIST "AES256-SHA256:AES128-GCM-SHA256:AES128-SHA256"
+
+#define XRSR_HOSTNAME_VERIFY_POST_CHECK
 
 static void xrsr_ws_event(xrsr_state_ws_t *ws, tStEventID id, bool from_state_handler);
 static void xrsr_ws_reset(xrsr_state_ws_t *ws);
@@ -35,12 +42,25 @@ static void xrsr_ws_nopoll_log(noPollCtx * ctx, noPollDebugLevel level, const ch
 static void xrsr_ws_process_timeout(void *data);
 static void xrsr_ws_speech_stream_end(xrsr_state_ws_t *ws, xrsr_stream_end_reason_t reason, bool detect_resume);
 static bool xrsr_ws_connect_new(xrsr_state_ws_t *ws);
-static noPollConnOpts *xrsr_conn_opts_get(const char *sat_token);
+static noPollConnOpts *xrsr_conn_opts_get(xrsr_state_ws_t *ws, const char *sat_token);
 
 static bool xrsr_ws_queue_msg_out(xrsr_state_ws_t *ws, const char *msg, uint32_t length);
 static bool xrsr_ws_is_msg_out(xrsr_state_ws_t *ws);
 static bool xrsr_ws_get_msg_out(xrsr_state_ws_t *ws, char **msg, uint32_t *length);
 static void xrsr_ws_clear_msg_out(xrsr_state_ws_t *ws);
+
+static noPollPtr   xrsr_ws_ssl_ctx_creator(noPollCtx * ctx, noPollConn * conn, noPollConnOpts * opts, nopoll_bool is_client, noPollPtr user_data);
+static nopoll_bool xrsr_ws_ssl_post_check_cb(noPollCtx *ctx, noPollConn *conn, noPollPtr SSL_CTX, noPollPtr SSL, noPollPtr user_data);
+static int         xrsr_ws_ssl_ctx_certificate_cb(int preverify_ok, X509_STORE_CTX *ctx);
+static bool        xrsr_ws_ssl_cert_set(SSL_CTX *ssl_ctx, X509 *x509_cert, EVP_PKEY *pkey, STACK_OF(X509) *additional_certs);
+static bool        xrsr_ws_ocsp_verify(SSL *ssl, bool allow_expired, bool allow_revoked);
+static bool        xrsr_ws_ocsp_server_query(SSL *ssl, OCSP_RESPONSE **ocsp_response);
+static bool        xrsr_ws_ocsp_request_prepare(SSL *ssl, OCSP_REQUEST **ocsp_request, char **ocsp_url);
+static bool        xrsr_ws_ocsp_response_check(SSL *ssl, OCSP_RESPONSE *ocsp_response, bool allow_expired, bool allow_revoked);
+
+// TODO.
+// This a terrible idea, but we're painted in a corner here.  If we want this bulletproof, we will have to protect with a global semaphore and only allow one connection thru this check at a time.
+static int g_xrsr_ws_ex_data_index;
 
 // This function kicks off the session
 void xrsr_protocol_handler_ws(xrsr_src_t src, bool retry, bool user_initiated, xraudio_input_format_t xraudio_format, xraudio_keyword_detector_result_t *detector_result, const char* transcription_in, bool low_latency) {
@@ -410,7 +430,8 @@ bool xrsr_ws_connect(xrsr_state_ws_t *ws, xrsr_url_parts_t *url_parts, xrsr_src_
 
 bool xrsr_ws_connect_new(xrsr_state_ws_t *ws) {
    xrsr_url_parts_t *url_parts = ws->url_parts;
-   noPollConnOpts *nopoll_opts = xrsr_conn_opts_get(ws->session_config_in.ws.sat_token);
+   xrsr_session_config_in_ws_t *config_in = &ws->session_config_in.ws;
+   noPollConnOpts *nopoll_opts = xrsr_conn_opts_get(ws, config_in->sat_token);
 
    const char *origin_fmt = "http://%s:%s";
    uint32_t origin_size = strlen(url_parts->host) + strlen(url_parts->port_str) + strlen(origin_fmt) - 3;
@@ -421,6 +442,11 @@ bool xrsr_ws_connect_new(xrsr_state_ws_t *ws) {
    XLOGD_INFO("src <%s> attempt <%u>", xrsr_src_str(ws->audio_src), ws->retry_cnt);
 
    if(ws->prot == XRSR_PROTOCOL_WSS) {
+      if(config_in->client_cert.type != XRSR_CERT_TYPE_NONE) {
+         nopoll_ctx_set_ssl_context_creator(ws->obj_ctx, xrsr_ws_ssl_ctx_creator, ws);
+         nopoll_ctx_set_post_ssl_check(ws->obj_ctx, xrsr_ws_ssl_post_check_cb, ws);
+      }
+
       const char *ptr_path = strchrnul(&ws->url[6], '/'); // skip over wss:// and locate next /
       ws->obj_conn = nopoll_conn_tls_new_auto(ws->obj_ctx, nopoll_opts, url_parts->host, url_parts->port_str, NULL, ptr_path, NULL, origin);
    } else {
@@ -436,19 +462,40 @@ bool xrsr_ws_connect_new(xrsr_state_ws_t *ws) {
    return(true);
 }
 
-noPollConnOpts *xrsr_conn_opts_get(const char *sat_token) {
+noPollConnOpts *xrsr_conn_opts_get(xrsr_state_ws_t *ws, const char *sat_token) {
    noPollConnOpts *nopoll_opts = NULL;
-   if(sat_token != NULL) {
+
+   if(sat_token || ws->prot == XRSR_PROTOCOL_WSS) {
       nopoll_opts = nopoll_conn_opts_new();
       if(nopoll_opts == NULL) {
          XLOGD_ERROR("NULL nopoll opts");
-      } else {
-         char sat_token_str[24 + XRSR_SAT_TOKEN_LEN_MAX] = {'\0'};
-         // String must match the format: "\r\nheader:value\r\nheader2:value2" with no trailing \r\n.
-         snprintf(sat_token_str, sizeof(sat_token_str), "\r\nAuthorization: Bearer %s", sat_token);
-         nopoll_conn_opts_set_extra_headers(nopoll_opts, sat_token_str);
+         return(nopoll_opts);
       }
    }
+   // re-use options in case of retry?
+   //nopoll_conn_opts_set_reuse(nopoll_opts, nopoll_true);
+
+   if(sat_token != NULL) {
+      char sat_token_str[24 + XRSR_SAT_TOKEN_LEN_MAX] = {'\0'};
+      // String must match the format: "\r\nheader:value\r\nheader2:value2" with no trailing \r\n.
+      snprintf(sat_token_str, sizeof(sat_token_str), "\r\nAuthorization: Bearer %s", sat_token);
+      nopoll_conn_opts_set_extra_headers(nopoll_opts, sat_token_str);
+   }
+
+   if(ws->prot == XRSR_PROTOCOL_WSS) {
+      if(!ws->session_config_in.ws.host_verify) {
+         XLOGD_WARN("hostname verification disabled");
+         nopoll_conn_opts_ssl_host_verify(nopoll_opts, nopoll_false);
+      } else {
+         // Set host name verification option to validate that the certificate's Subject Alternative Name (SAN) or Subject CommonName (CN) matches the url's host name
+         #ifdef XRSR_HOSTNAME_VERIFY_POST_CHECK
+         nopoll_conn_opts_ssl_host_verify(nopoll_opts, nopoll_false);
+         #else
+         nopoll_conn_opts_ssl_host_verify(nopoll_opts, nopoll_true);
+         #endif
+      }
+   }
+
    return(nopoll_opts);
 }
 
@@ -1377,4 +1424,739 @@ bool xrsr_ws_is_disconnected(xrsr_state_ws_t *ws) {
       }
    }
    return(ret);
+}
+
+// SSL Context Creator
+// This function creates a new SSL_CTX for each connection with the correct options.
+noPollPtr xrsr_ws_ssl_ctx_creator(noPollCtx * ctx, noPollConn * conn, noPollConnOpts * opts, nopoll_bool is_client, noPollPtr user_data) {
+   xrsr_state_ws_t *ws = (xrsr_state_ws_t *)user_data;
+   if(ws == NULL) {
+      XLOGD_ERROR("ws is null");
+      return(NULL);
+   }
+   if(!is_client) {
+      XLOGD_ERROR("server not supported");
+      return(NULL);
+   }
+   xrsr_session_config_in_ws_t *config_in = &ws->session_config_in.ws;
+   #if (OPENSSL_VERSION_NUMBER >= 0x1010107fL)
+   SSL_CTX *ssl_ctx = SSL_CTX_new(TLS_client_method());
+   #else
+   SSL_CTX *ssl_ctx = SSL_CTX_new(TLSv1_2_client_method());
+   #endif
+
+   if(ssl_ctx == NULL) {
+      XLOGD_ERROR("SSL_CTX is null");
+      return(NULL);
+   }
+
+   #if (OPENSSL_VERSION_NUMBER >= 0x1010107fL)
+   SSL_CTX_set_min_proto_version(ssl_ctx, TLS1_2_VERSION);
+   SSL_CTX_set_max_proto_version(ssl_ctx, TLS1_3_VERSION);
+   #endif
+
+   xrsr_cert_t *cert = &config_in->client_cert;
+
+   if(cert->type == XRSR_CERT_TYPE_P12) {
+      xrsr_cert_p12_t *cert_p12 = &cert->cert.p12;
+      XLOGD_INFO("P12 filename <%s>", cert_p12->filename);
+
+      bool cert_is_valid = false;
+      PKCS12 *p12_cert   = NULL;
+      EVP_PKEY *pkey     = NULL;
+      X509 *x509_cert    = NULL;
+      STACK_OF(X509) *additional_certs = NULL;
+      do {
+         FILE *fp = fopen(cert_p12->filename, "rb");
+         if(fp == NULL) {
+            XLOGD_ERROR("unable to open P12 certificate <%s>", cert_p12->filename);
+            break;
+         }
+
+         d2i_PKCS12_fp(fp, &p12_cert);
+         fclose(fp);
+         fp = NULL;
+
+         if(p12_cert == NULL) {
+            XLOGD_ERROR("unable to read P12 certificate <%s>", cert_p12->filename);
+            break;
+         }
+
+         if(1 != PKCS12_parse(p12_cert, cert_p12->passphrase, &pkey, &x509_cert, &additional_certs)) {
+            XLOGD_ERROR("unable to parse P12 certificate <%s>", cert_p12->filename);
+            break;
+         }
+
+         if(!xrsr_ws_ssl_cert_set(ssl_ctx, x509_cert, pkey, additional_certs)) {
+            XLOGD_ERROR("Failed to set cert and key");
+            break;
+         }
+
+         //X509_print_fp(XLOGD_OUTPUT, x509_cert);
+
+         SSL_CTX_set_verify_depth(ssl_ctx, sk_X509_num(additional_certs));
+         cert_is_valid = true;
+      } while(0);
+
+      if(p12_cert != NULL) {
+         PKCS12_free(p12_cert);
+      }
+      if(pkey != NULL) {
+         EVP_PKEY_free(pkey);
+      }
+      if(x509_cert != NULL) {
+         X509_free(x509_cert);
+      }
+      if(additional_certs != NULL) {
+         sk_X509_pop_free(additional_certs, X509_free);
+      }
+
+      if(!cert_is_valid) {
+         SSL_CTX_free(ssl_ctx);
+         return(NULL);
+      }
+   } else if(cert->type == XRSR_CERT_TYPE_X509) {
+      xrsr_cert_x509_t *cert_x509 = &cert->cert.x509;
+      XLOGD_INFO("X509 cert <%p> pkey <%p> chain <%p>", cert_x509->x509, cert_x509->pkey, cert_x509->chain);
+
+      if(!xrsr_ws_ssl_cert_set(ssl_ctx, cert_x509->x509, cert_x509->pkey, cert_x509->chain)) {
+         XLOGD_ERROR("Failed to set cert and key");
+         SSL_CTX_free(ssl_ctx);
+         return(NULL);
+      }
+
+      SSL_CTX_set_verify_depth(ssl_ctx, sk_X509_num(cert_x509->chain));
+   } else if(cert->type != XRSR_CERT_TYPE_NONE) {
+      XLOGD_ERROR("invalid cert type <%d>", cert->type);
+      return(NULL);
+   }
+
+   SSL_CTX_set_default_verify_paths(ssl_ctx);
+   SSL_CTX_set_verify(ssl_ctx, SSL_VERIFY_PEER, xrsr_ws_ssl_ctx_certificate_cb);
+   SSL_CTX_set_session_cache_mode(ssl_ctx, SSL_SESS_CACHE_OFF);
+
+   if(cert->type != XRSR_CERT_TYPE_NONE && 1 != SSL_CTX_check_private_key(ssl_ctx)) {
+      XLOGD_ERROR("cert and key mismatch");
+      SSL_CTX_free(ssl_ctx);
+      return(NULL);
+   }
+
+   g_xrsr_ws_ex_data_index = SSL_CTX_get_ex_new_index(0, "ws state", NULL, NULL, NULL);
+   if(g_xrsr_ws_ex_data_index < 0) {
+      XLOGD_ERROR("unable to get new index");
+      SSL_CTX_free(ssl_ctx);
+      return(NULL);
+   }
+
+   if(1 != SSL_CTX_set_ex_data(ssl_ctx, g_xrsr_ws_ex_data_index, ws)) {
+      XLOGD_ERROR("set ex data failed");
+      SSL_CTX_free(ssl_ctx);
+      return(NULL);
+   }
+
+   // Set cipher list
+   if(SSL_CTX_set_cipher_list(ssl_ctx, XRSR_WS_CIPHER_LIST) == 0) {
+      XLOGD_ERROR("Failed to set cipher list");
+      SSL_CTX_free(ssl_ctx);
+      return(NULL);
+   }
+
+   if(ws->session_config_in.ws.ocsp_verify) { // inform the server to attach OSCP confirmation in the response
+      #if (OPENSSL_VERSION_NUMBER >= 0x1010107fL)
+      long rc = SSL_CTX_set_tlsext_status_type(ssl_ctx, TLSEXT_STATUSTYPE_ocsp);
+      #else
+      long rc = SSL_set_tlsext_status_type(conn->ssl, TLSEXT_STATUSTYPE_ocsp);
+      #endif
+      if(rc < 0) {
+         XLOGD_ERROR("Failed to request OCSP confirmation");
+         SSL_CTX_free(ssl_ctx);
+         return(NULL);
+      }
+   }
+
+   return(ssl_ctx);
+}
+
+bool xrsr_ws_ssl_cert_set(SSL_CTX *ssl_ctx, X509 *x509_cert, EVP_PKEY *pkey, STACK_OF(X509) *additional_certs) {
+   #if (OPENSSL_VERSION_NUMBER >= 0x1010107fL)
+   if(1 != SSL_CTX_use_cert_and_key(ssl_ctx, x509_cert, pkey, additional_certs, 1)) {
+      XLOGD_ERROR("Failed to set cert and key");
+      return(false);
+   }
+   #else
+   if(1 != SSL_CTX_use_certificate(ssl_ctx, x509_cert)) {
+      XLOGD_ERROR("Failed to set cert");
+      return(false);
+   }
+   if(1 != SSL_CTX_use_PrivateKey(ssl_ctx, pkey)) {
+      XLOGD_ERROR("Failed to set key");
+      return(false);
+   }
+   if(additional_certs != NULL) {
+      for(uint32_t index = 0; index < sk_X509_num(additional_certs); index++) {
+         X509 *cert = sk_X509_value(additional_certs, index);
+
+         if(!SSL_CTX_add_client_CA(ssl_ctx, cert)) {
+            XLOGD_ERROR("Failed to add client CA");
+            return(false);
+         }
+         if(!SSL_CTX_add_extra_chain_cert(ssl_ctx, cert)) {
+            XLOGD_ERROR("Failed to add extra chain cert");
+            return(false);
+         }
+      }
+   }
+   #endif
+   return(true);
+}
+
+// The certificate chain is checked starting with the deepest nesting level (the root CA certificate) and worked upward to the peer's certificate.
+// At each level signatures and issuer attributes are checked.
+// precheck - whether the verification of the certificate in question was passed (preverify_ok=1) or not (preverify_ok=0)
+int xrsr_ws_ssl_ctx_certificate_cb(int preverify_ok, X509_STORE_CTX *ctx) {
+   SSL *ssl = X509_STORE_CTX_get_ex_data(ctx, SSL_get_ex_data_X509_STORE_CTX_idx());
+   if(ssl == NULL) {
+      XLOGD_ERROR("unable to get SSL");
+      return(0);
+   }
+   SSL_CTX *ssl_ctx = SSL_get_SSL_CTX(ssl);
+   if(ssl == NULL) {
+      XLOGD_ERROR("unable to get SSL CTX");
+      return(0);
+   }
+
+   xrsr_state_ws_t *ws = SSL_CTX_get_ex_data(ssl_ctx, g_xrsr_ws_ex_data_index);
+   if(ws == NULL) {
+      XLOGD_ERROR("unable to get ws state");
+      return(0);
+   }
+
+   if(!preverify_ok) {
+      int err = X509_STORE_CTX_get_error(ctx);
+
+
+      if(err == X509_V_ERR_CERT_HAS_EXPIRED && ws->session_config_in.ws.cert_expired_allow) {
+         XLOGD_WARN("expired certificate - allow connection.");
+
+         X509 *x509_cert = X509_STORE_CTX_get_current_cert(ctx);
+         if(NULL != x509_cert) {
+            X509_print_fp(XLOGD_OUTPUT, x509_cert);
+         }
+      } else if(err == X509_V_ERR_CERT_REVOKED && ws->session_config_in.ws.cert_revoked_allow) {
+         XLOGD_WARN("revoked certificate - allow connection.");
+         X509 *x509_cert = X509_STORE_CTX_get_current_cert(ctx);
+         if(NULL != x509_cert) {
+            X509_print_fp(XLOGD_OUTPUT, x509_cert);
+         }
+      } else {
+         XLOGD_ERROR("preverify failed <%s>", X509_verify_cert_error_string(err));
+         return(0);
+      }
+   } else {
+      #if 0
+      XLOGD_INFO("valid certificate - allow connection.");
+      X509 *x509_cert = X509_STORE_CTX_get_current_cert(ctx);
+      if(NULL != x509_cert) {
+         X509_print_fp(XLOGD_OUTPUT, x509_cert);
+      }
+      #endif
+   }
+
+   return(1);
+}
+
+nopoll_bool xrsr_ws_ssl_post_check_cb(noPollCtx *ctx, noPollConn *conn, noPollPtr SSL_CTX, noPollPtr SSL, noPollPtr user_data) {
+   xrsr_state_ws_t *ws = (xrsr_state_ws_t *)user_data;
+
+   if(ws == NULL) {
+      XLOGD_ERROR("invalid params");
+      return(nopoll_false);
+   }
+
+   X509 *cert_client = SSL_CTX_get0_certificate(SSL_CTX);
+   if(cert_client == NULL) {
+      XLOGD_ERROR("unable to get client certificate");
+      return(nopoll_false);
+   }
+
+   X509 *cert_server = SSL_get_peer_certificate(conn->ssl);
+   if(cert_server == NULL) {
+      XLOGD_ERROR("unable to get server certificate");
+      return(nopoll_false);
+   }
+
+   bool cert_match = false;
+   if(0 == X509_cmp(cert_client, cert_server) && (0 == strcmp(conn->host_name, "localhost") || (0 == strcmp(conn->host_name, "127.0.0.1")))) {
+      XLOGD_INFO("cert match - host name <%s>", conn->host_name); // Server is local host and it has the same certificate as the client. Host verification and OCSP will be skipped.
+      cert_match = true;
+   }
+
+   #ifdef XRSR_HOSTNAME_VERIFY_POST_CHECK
+   if(ws->session_config_in.ws.host_verify && !cert_match) {
+      // checks if the certificate Subject Alternative Name (SAN) or Subject CommonName (CN) matches the specified hostname
+      int rc = X509_check_host(cert_server, conn->host_name, 0, 0, NULL);
+      if(rc != 1) {
+         XLOGD_ERROR("host verify failed <%s> host name <%s>", (rc == 0) ? "FAILED MATCH" : "INTERNAL ERROR", conn->host_name); // Allow the connection to continue anyway.  This will show up in telemetry.
+         X509_print_fp(XLOGD_OUTPUT, cert_server);
+         X509_free(cert_server);
+         return(nopoll_false);
+      }
+      XLOGD_INFO("host verify success - host name <%s>", conn->host_name);
+   }
+   #endif
+
+   X509_free(cert_server);
+
+   if(ws->session_config_in.ws.ocsp_verify && !cert_match) {
+      XLOGD_INFO("OCSP verification");
+      if(!xrsr_ws_ocsp_verify(conn->ssl, ws->session_config_in.ws.ocsp_expired_allow, ws->session_config_in.ws.cert_revoked_allow)) {
+         XLOGD_ERROR("OCSP verification failed");
+         return(nopoll_false);
+      }
+   }
+
+   return(nopoll_true);
+}
+
+bool xrsr_ws_ocsp_verify(SSL *ssl, bool allow_expired, bool allow_revoked) {
+   unsigned char *response_data;
+   OCSP_RESPONSE *ocsp_response = NULL;
+   bool stapled_response_valid = false;
+
+   // Check for an OCSP stapled response first
+   long response_len = SSL_get_tlsext_status_ocsp_resp(ssl, &response_data);
+
+   if(response_len > 0 && response_data != NULL) {
+      // convert response to internal type
+      ocsp_response = d2i_OCSP_RESPONSE(NULL, (const unsigned char **)&response_data, response_len);
+
+      if(ocsp_response == NULL) {
+         XLOGD_ERROR("response conversion error");
+      } else {
+         stapled_response_valid = true;
+      }
+   }
+
+   if(!stapled_response_valid) {
+      XLOGD_INFO("stapled response not valid"); // Track this in telemetry to ensure the server's are stapling the responses.
+
+      if(!xrsr_ws_ocsp_server_query(ssl, &ocsp_response)) {
+         XLOGD_ERROR("server response not received");
+         return(false);
+      }
+   }
+   return(xrsr_ws_ocsp_response_check(ssl, ocsp_response, allow_expired, allow_revoked));
+}
+
+bool xrsr_ws_ocsp_response_check(SSL *ssl, OCSP_RESPONSE *ocsp_response, bool allow_expired, bool allow_revoked) {
+   // Validate OCSP response
+   OCSP_BASICRESP *ocsp_rsp_basic = NULL;
+   OCSP_CERTID *   ocsp_cert_id   = NULL;
+
+   X509_STORE     *cert_store = NULL;
+   STACK_OF(X509) *peer_chain = NULL;
+   X509 *          peer_cert  = NULL;
+
+   bool result = false;
+
+   do {
+      int response_status = OCSP_response_status(ocsp_response);
+
+      if(response_status != OCSP_RESPONSE_STATUS_SUCCESSFUL) {
+         XLOGD_ERROR("response status error <%s>", OCSP_response_status_str(response_status));
+         break;
+      }
+
+      ocsp_rsp_basic = OCSP_response_get1_basic(ocsp_response);
+      if(ocsp_rsp_basic == NULL) {
+         XLOGD_ERROR("response get1 basic error");
+         break;
+      }
+
+      peer_chain = SSL_get_peer_cert_chain(ssl);
+
+      if(peer_chain == NULL) {
+         XLOGD_ERROR("unable to get peer cert chain");
+         break;
+      }
+
+      SSL_CTX *ssl_ctx = SSL_get_SSL_CTX(ssl);
+
+      if(ssl_ctx == NULL) {
+         XLOGD_ERROR("unable to get ssl ctx");
+         break;
+      }
+
+      cert_store = SSL_CTX_get_cert_store(ssl_ctx);
+
+      if(cert_store == NULL) {
+         XLOGD_ERROR("unable to get cert store");
+         break;
+      }
+
+      // confirm that the basic response message is correctly signed and that the signer certificate can be validated
+      int rc = OCSP_basic_verify(ocsp_rsp_basic, peer_chain, cert_store, 0);
+      if(rc != 1) {
+         XLOGD_ERROR("basic verify <%s>", (rc == 0) ? "FAILURE" : "ERROR");
+         break;
+      }
+
+      peer_cert = SSL_get_peer_certificate(ssl);
+      if(peer_cert == NULL) {
+         XLOGD_ERROR("unable to get peer certificate");
+         break;
+      }
+
+      // Locate the issuer of the cert on the peer certificate chain
+      for(uint32_t index = 0; index < sk_X509_num(peer_chain); index++) {
+         X509 *issuer = sk_X509_value(peer_chain, index);
+         if(X509_check_issued(issuer, peer_cert) == X509_V_OK) {
+            ocsp_cert_id = OCSP_cert_to_id(EVP_sha1(), peer_cert, issuer);
+            break;
+         }
+      }
+
+      if(ocsp_cert_id == NULL) {
+         XLOGD_ERROR("unable to get cert id");
+         break;
+      }
+
+
+      // Now check the result
+      ASN1_GENERALIZEDTIME *revtime = NULL;
+      ASN1_GENERALIZEDTIME *thisupd = NULL;
+      ASN1_GENERALIZEDTIME *nextupd = NULL;
+      int status = 0;
+      int reason = 0;
+
+      if(1 != OCSP_resp_find_status(ocsp_rsp_basic, ocsp_cert_id, &status, &reason, &revtime, &thisupd, &nextupd)) {
+         XLOGD_ERROR("resp find status failed");
+         break;
+      }
+
+      long sec    = 300;
+      long maxsec = -1;
+      if(1 != OCSP_check_validity(thisupd, nextupd, sec, maxsec)) {
+         XLOGD_ERROR("response has expired - %s connection", allow_expired ? "allow" : "deny");
+         if(!allow_expired) {
+            break;
+         }
+      }
+
+      if(status != V_OCSP_CERTSTATUS_GOOD) {
+         if(status == V_OCSP_CERTSTATUS_REVOKED) {
+            XLOGD_ERROR("revoked cert - reason <%s> %s connection", OCSP_crl_reason_str(reason), allow_revoked ? "allow" : "deny"); // Allow the connection to continue anyway.  This will show up in telemetry.
+            if(!allow_revoked) {
+               break;
+            }
+         } else {
+            XLOGD_ERROR("unknown cert status <%s>", OCSP_cert_status_str(status)); // Deny the connection.  This will show up in telemetry.
+            break;
+         }
+      }
+
+      result = true;
+
+   } while(0);
+
+   if(peer_cert != NULL) {
+      X509_free(peer_cert);
+   }
+   if(ocsp_cert_id != NULL) {
+      OCSP_CERTID_free(ocsp_cert_id);
+   }
+   if(ocsp_rsp_basic != NULL) {
+      OCSP_BASICRESP_free(ocsp_rsp_basic);
+   }
+   if(ocsp_response != NULL) {
+      OCSP_RESPONSE_free(ocsp_response);
+   }
+   return(result);
+}
+
+bool xrsr_ws_ocsp_server_query(SSL *ssl, OCSP_RESPONSE **ocsp_response) {
+   OCSP_REQUEST *ocsp_request = NULL;
+   char *        ocsp_url     = NULL;
+
+   if(!xrsr_ws_ocsp_request_prepare(ssl, &ocsp_request, &ocsp_url)) {
+      XLOGD_ERROR("unable to prepare OCSP request");
+      return(false);
+   }
+
+   // Make the OCSP request to the server
+   char *        host           = NULL;
+   char *        port           = NULL;
+   char *        path           = NULL;
+   BIO  *        obj_bio        = NULL;
+   SSL_CTX *     ctx            = NULL;
+   OCSP_REQ_CTX *ocsp_req_ctx   = NULL;
+   bool          response_valid = false;
+
+   do {
+      int secure = 0;
+
+      if(!OCSP_parse_url(ocsp_url, &host, &port, &path, &secure)) {
+         XLOGD_ERROR("unable to parse url <%s>", ocsp_url);
+         break;
+      }
+
+      XLOGD_INFO("host <%s> port <%s> path <%s> ssl <%s>", host, port, path, secure ? "YES" : "NO");
+
+      obj_bio = BIO_new_connect(host);
+
+      if(obj_bio == NULL) {
+         XLOGD_ERROR("unable to create bio object");
+         break;
+      }
+
+      if(port != NULL) {
+         BIO_set_conn_port(obj_bio, port);
+      }
+      if(secure != 0) {
+         ctx = SSL_CTX_new(SSLv23_client_method());
+         if(ctx == NULL) {
+            XLOGD_ERROR("unable to create ssl context");
+            break;
+         }
+         SSL_CTX_set_mode(ctx, SSL_MODE_AUTO_RETRY);
+         BIO *obj_bio_ssl = BIO_new_ssl(ctx, 1);
+         if(obj_bio_ssl == NULL) {
+            XLOGD_ERROR("unable to create bio ssl");
+            break;
+         }
+         obj_bio = BIO_push(obj_bio_ssl, obj_bio);
+      }
+
+      OCSP_RESPONSE *response = NULL;
+
+      // set the non-blocking io flag - 0 is blocking (default), 1 is non-blocking
+      BIO_set_nbio(obj_bio, 1);
+
+      int rc = BIO_do_connect(obj_bio);
+
+      if((rc <= 0) && !BIO_should_retry(obj_bio)) {
+         XLOGD_ERROR("unable to connect to host <%s>", host);
+         break;
+      }
+
+      int fd = -1;
+      if(BIO_get_fd(obj_bio, &fd) < 0) {
+         XLOGD_ERROR("unable to get fd");
+         break;
+      }
+
+      fd_set fds;
+      FD_ZERO(&fds);
+
+      struct timeval tval;
+      tval.tv_usec = 0;
+      tval.tv_sec  = 3;
+
+      FD_SET(fd, &fds);
+
+      rc = select(fd + 1, NULL, (void *)&fds, NULL, &tval);
+      if(rc == 0) {
+         XLOGD_ERROR("connect timeout");
+         break;
+      } else if(rc < 0) {
+         XLOGD_ERROR("select error");
+         break;
+      }
+
+      ocsp_req_ctx = OCSP_sendreq_new(obj_bio, path, NULL, -1);
+      if(ocsp_req_ctx == NULL) {
+         XLOGD_ERROR("unable to create req ctx");
+         break;
+      }
+
+      if(!OCSP_REQ_CTX_add1_header(ocsp_req_ctx, "Host", host)) {
+         XLOGD_ERROR("unable to add host header");
+         break;
+      }
+
+      if(!OCSP_REQ_CTX_set1_req(ocsp_req_ctx, ocsp_request)) {
+         XLOGD_ERROR("unable to set request");
+         break;
+      }
+
+      do {
+         // returns 1 if the operation was completed successfully, -1 if the operation should be retried, or 0 if an error occurred
+         rc = OCSP_sendreq_nbio(&response, ocsp_req_ctx);
+         if(rc == 1) {
+            response_valid = true;
+            break;
+         }
+         if(rc == 0) {
+            XLOGD_ERROR("unable to send request");
+            break;
+         }
+         // call select to determine when to retry
+         FD_ZERO(&fds);
+         FD_SET(fd, &fds);
+         tval.tv_usec = 0;
+         tval.tv_sec  = 3;
+         if(BIO_should_read(obj_bio)) {
+            errno = 0;
+            rc = select(fd + 1, (void *)&fds, NULL, NULL, &tval);
+         } else if(BIO_should_write(obj_bio)) {
+            errno = 0;
+            rc = select(fd + 1, NULL, (void *)&fds, NULL, &tval);
+         } else {
+            XLOGD_ERROR("request error");
+            break;
+         }
+         if(rc == 0) {
+            int errsv = errno;
+            XLOGD_ERROR("send request timeout <%s>", strerror(errsv));
+            break;
+         }
+         if(rc == -1) {
+            int errsv = errno;
+            XLOGD_ERROR("send request select error <%s>", strerror(errsv));
+            break;
+         }
+      } while(1);
+
+      if(response_valid) {
+         *ocsp_response = response;
+      }
+   } while(0);
+
+   if(ocsp_req_ctx) {
+      OCSP_REQ_CTX_free(ocsp_req_ctx);
+   }
+   if(ctx != NULL) {
+      SSL_CTX_free(ctx);
+   }
+   if(obj_bio != NULL) {
+      BIO_free_all(obj_bio);
+   }
+   if(host != NULL) {
+      free(host);
+   }
+   if(port != NULL) {
+      free(port);
+   }
+   if(path != NULL) {
+      free(path);
+   }
+   if(ocsp_request != NULL) {
+      OCSP_REQUEST_free(ocsp_request);
+   }
+   if(ocsp_url != NULL) {
+      free(ocsp_url);
+   }
+
+   return(response_valid);
+}
+
+bool xrsr_ws_ocsp_request_prepare(SSL *ssl, OCSP_REQUEST **ocsp_request, char **ocsp_url) {
+   if(ssl == NULL || ocsp_request == NULL || ocsp_url == NULL) {
+      XLOGD_ERROR("invalid params");
+      return(false);
+   }
+
+   bool rc = false;
+   X509 *peer_cert = NULL;
+   STACK_OF(OPENSSL_STRING) *url_stack = NULL;
+   OCSP_REQUEST *ocsp_request_local = NULL;
+   char *ocsp_url_local = NULL;
+   OCSP_CERTID *cert_id = NULL;
+
+   do {
+      peer_cert = SSL_get_peer_certificate(ssl);
+      if(peer_cert == NULL) {
+         XLOGD_ERROR("unable to get peer cert");
+         break;
+      }
+
+      STACK_OF(X509) *peer_chain = SSL_get_peer_cert_chain(ssl);
+      if(peer_chain == NULL) {
+         XLOGD_ERROR("unable to get peer cert chain");
+         break;
+      }
+      //XLOGD_WARN("peer cert");
+      //X509_print_fp(XLOGD_OUTPUT, peer_cert);
+
+      // To get ocsp url
+      url_stack = X509_get1_ocsp(peer_cert);
+
+      if(url_stack == NULL) {
+         XLOGD_ERROR("unable to get OCSP url");
+         break;
+      }
+      if(sk_OPENSSL_STRING_num(url_stack) < 1) {
+         XLOGD_ERROR("url stack empty");
+         break;
+      }
+
+      ocsp_url_local = strdup(sk_OPENSSL_STRING_value(url_stack, 0));
+      if(ocsp_url_local == NULL) {
+         XLOGD_ERROR("unable to dup url");
+         break;
+      }
+
+      ocsp_request_local = OCSP_REQUEST_new();
+      if(ocsp_request_local == NULL) {
+         XLOGD_ERROR("unable to create OCSP request");
+         break;
+      }
+      int peer_cert_qty = sk_X509_num(peer_chain);
+      if(peer_cert_qty < 2) {
+         XLOGD_ERROR("peer chain too small <%d>", peer_cert_qty);
+         break;
+      }
+
+      X509_NAME *issuer_name = X509_get_issuer_name(peer_cert);
+      X509 *issuer = NULL;
+
+      for(int index = 0; index < peer_cert_qty; index++) {
+         X509 *cert = sk_X509_value(peer_chain, index);
+         if(0 == X509_NAME_cmp(X509_get_subject_name(cert), issuer_name)) {
+            issuer = cert;
+            break;
+         }
+         //XLOGD_WARN("chain cert <%d>", index);
+         //X509_print_fp(XLOGD_OUTPUT, cert);
+      }
+
+      if(issuer == NULL) {
+         XLOGD_ERROR("issuer not found");
+         break;
+      }
+
+      cert_id = OCSP_cert_to_id(EVP_sha1(), peer_cert, issuer);
+      if(cert_id == NULL) {
+         XLOGD_ERROR("unable to get OCSP cert id");
+         break;
+      }
+      if(0 == OCSP_request_add0_id(ocsp_request_local, cert_id)) {
+         XLOGD_ERROR("unable to add OCSP cert id");
+         OCSP_CERTID_free(cert_id);
+         break;
+      }
+
+      XLOGD_INFO("ocsp_url <%s>", ocsp_url_local);
+
+      *ocsp_request = ocsp_request_local;
+      *ocsp_url     = ocsp_url_local;
+      rc            = true;
+   } while(0);
+
+   if(url_stack != NULL) {
+      X509_email_free(url_stack);
+   }
+   if(peer_cert != NULL) {
+      X509_free(peer_cert);
+   }
+   if(!rc) {
+      if(ocsp_request_local != NULL) {
+         OCSP_REQUEST_free(ocsp_request_local);
+      }
+      if(ocsp_url_local != NULL) {
+         free(ocsp_url_local);
+      }
+   }
+
+   return(rc);
 }

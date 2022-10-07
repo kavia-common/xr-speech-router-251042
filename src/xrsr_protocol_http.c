@@ -143,9 +143,16 @@ size_t _xrsr_http_read_function(char *ptr, size_t size, size_t nmemb, void *user
 }
 
 int _xrsr_http_debug_function(CURL *handle, curl_infotype type, char *data, size_t size, void *userdata) {
+    xrsr_state_http_t *http = (xrsr_state_http_t *)userdata;
+    if(NULL == http) {
+        XLOGD_ERROR("NULL xrsr_state_http_t");
+        return(0);
+    }
     switch(type) {
         case CURLINFO_TEXT: {
-            XLOGD_INFO("%.*s", (int)size, data);
+            if(http->debug || (http->log_filter_enabled && xrsr_http_log_filter_handler_get(data, size))) {
+               XLOGD_NO_LF(XLOG_LEVEL_INFO, "%.*s", (int)size, data);
+            }
             break;
         }
         case CURLINFO_HEADER_IN:
@@ -283,6 +290,8 @@ bool xrsr_http_init(xrsr_state_http_t *http, bool debug) {
     g_http.ref++;
 
     // Init HTTP Structure
+    http->debug              = debug;
+    http->log_filter_enabled = true;
     http->prot               = XRSR_PROTOCOL_HTTP;
     http->easy_handle        = NULL;
     http->chunk              = NULL;
@@ -376,7 +385,7 @@ bool xrsr_http_connect(xrsr_state_http_t *http, xrsr_url_parts_t *url_parts, xrs
     http->chunk = curl_slist_append(http->chunk, "Expect:");
 
     // Set CURL easy handle options
-    if(http->debug) {
+    if(http->debug || http->log_filter_enabled) {
         // Debug set to true, set VERBOSE curl opt
         CURL_EASY_SETOPT(http->easy_handle, CURLOPT_VERBOSE, 1L);
     }
@@ -385,13 +394,52 @@ bool xrsr_http_connect(xrsr_state_http_t *http, xrsr_url_parts_t *url_parts, xrs
     CURL_EASY_SETOPT(http->easy_handle, CURLOPT_READFUNCTION, _xrsr_http_read_function);
     CURL_EASY_SETOPT(http->easy_handle, CURLOPT_READDATA, (void *)http);
     CURL_EASY_SETOPT(http->easy_handle, CURLOPT_DEBUGFUNCTION, _xrsr_http_debug_function);
+    CURL_EASY_SETOPT(http->easy_handle, CURLOPT_DEBUGDATA, (void *)http);
     CURL_EASY_SETOPT(http->easy_handle, CURLOPT_XFERINFODATA, (void *)http);
     CURL_EASY_SETOPT(http->easy_handle, CURLOPT_NOPROGRESS, 1L);
     CURL_EASY_SETOPT(http->easy_handle, CURLOPT_CONNECTTIMEOUT, 5L);
     CURL_EASY_SETOPT(http->easy_handle, CURLOPT_PRIVATE, (void *)http);
     CURL_EASY_SETOPT(http->easy_handle, CURLOPT_HTTPHEADER, http->chunk);
-    if(http->session_config_in.http.user_agent != NULL && http->session_config_in.http.user_agent[0] != '\0') {
-       CURL_EASY_SETOPT(http->easy_handle, CURLOPT_USERAGENT, http->session_config_in.http.user_agent);
+
+    xrsr_session_config_in_http_t *config_in  = &http->session_config_in.http;
+
+    if(config_in->user_agent != NULL && config_in->user_agent[0] != '\0') {
+       CURL_EASY_SETOPT(http->easy_handle, CURLOPT_USERAGENT, config_in->user_agent);
+    }
+    if(config_in->client_cert.type == XRSR_CERT_TYPE_P12) {
+        xrsr_cert_p12_t *cert_p12 = &config_in->client_cert.cert.p12;
+        XLOGD_INFO("P12 cert <%s>", cert_p12->filename);
+        CURL_EASY_SETOPT(http->easy_handle, CURLOPT_SSLCERTTYPE, "P12");
+        CURL_EASY_SETOPT(http->easy_handle, CURLOPT_SSLCERT, cert_p12->filename);
+        CURL_EASY_SETOPT(http->easy_handle, CURLOPT_KEYPASSWD, cert_p12->passphrase);
+
+        // verify the certificate's name against host (default is what we want)
+        // CURL_EASY_SETOPT(http->easy_handle, CURLOPT_SSL_VERIFYHOST, 2L);
+        // verify the peer's SSL certificate (default is what we want)
+        // CURL_EASY_SETOPT(http->easy_handle, CURLOPT_SSL_VERIFYPEER, 1L);
+
+        if(config_in->ocsp_verify) { // inform the server to attach OSCP confirmation in the response
+           // verify the status of the server cert using the "Certificate Status Request" TLS extension (aka. OCSP stapling).
+           CURL_EASY_SETOPT(http->easy_handle, CURLOPT_SSL_VERIFYSTATUS, 1L);
+        }
+    } else if(config_in->client_cert.type == XRSR_CERT_TYPE_PEM) {
+        xrsr_cert_pem_t *cert_pem = &config_in->client_cert.cert.pem;
+        XLOGD_INFO("PEM cert <%s> pkey <%s> chain <%s>", cert_pem->filename_cert, cert_pem->filename_pkey, cert_pem->filename_chain);
+
+        CURL_EASY_SETOPT(http->easy_handle, CURLOPT_SSLCERTTYPE, "PEM");
+        CURL_EASY_SETOPT(http->easy_handle, CURLOPT_SSLCERT,   cert_pem->filename_cert);
+        CURL_EASY_SETOPT(http->easy_handle, CURLOPT_SSLKEY,    cert_pem->filename_pkey);
+        CURL_EASY_SETOPT(http->easy_handle, CURLOPT_KEYPASSWD, cert_pem->passphrase);
+        if(cert_pem->filename_chain != NULL) {
+           CURL_EASY_SETOPT(http->easy_handle, CURLOPT_CAINFO, cert_pem->filename_chain);
+        }
+        if(config_in->ocsp_verify) { // inform the server to attach OSCP confirmation in the response
+           // verify the status of the server cert using the "Certificate Status Request" TLS extension (aka. OCSP stapling).
+           CURL_EASY_SETOPT(http->easy_handle, CURLOPT_SSL_VERIFYSTATUS, 1L);
+        }
+    } else if(config_in->client_cert.type != XRSR_CERT_TYPE_NONE) {
+        XLOGD_ERROR("unsupported cert type <%s>", xrsr_cert_type_str(config_in->client_cert.type));
+        return(false);
     }
     CURL_EASY_SETOPT(http->easy_handle, CURLOPT_FORBID_REUSE, 1);
     CURL_EASY_SETOPT(http->easy_handle, CURLOPT_FOLLOWLOCATION, 1L);
@@ -590,7 +638,7 @@ void xrsr_http_handle_fds(xrsr_state_http_t *http, int size, fd_set *readfds, fd
                     curl_easy_getinfo(temp->easy_handle, CURLINFO_HTTP_CODE, &temp->session_stats.ret_code_protocol);
                     temp->session_stats.ret_code_library = status->data.result;
                     curl_easy_getinfo(temp->easy_handle, CURLINFO_PRIMARY_IP, &primary_ip);
-                    if(primary_ip) {
+                    if(primary_ip && primary_ip[0] != '\0') {
                        errno_t safe_rc = -1;
                        strncpy_s(temp->session_stats.server_ip, sizeof(temp->session_stats.server_ip), primary_ip, XRSR_SESSION_IP_LEN_MAX-1);
                        ERR_CHK(safe_rc);

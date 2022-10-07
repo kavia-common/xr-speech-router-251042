@@ -208,6 +208,9 @@ typedef struct {
    const char *            query_strs[XRSR_QUERY_STRING_QTY_MAX];
    uint32_t                keyword_begin;
    uint32_t                keyword_duration;
+   xrsr_cert_t             client_cert;
+   bool                    host_verify;
+   bool                    ocsp_verify;
    void *                  app_config;
 } xrsr_queue_msg_session_config_in_t;
 

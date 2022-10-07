@@ -1,4 +1,7 @@
 {
+   "http" : {
+      "debug" : false
+   },
    "ws" : {
       "debug" : true,
       "fpm" : {

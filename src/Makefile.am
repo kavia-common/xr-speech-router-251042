@@ -29,9 +29,12 @@ libxrsr_la_CFLAGS  =
 libxrsr_la_LDFLAGS = 
 
 if HTTP_ENABLED
-libxrsr_la_SOURCES += xrsr_protocol_http.c
+libxrsr_la_SOURCES += xrsr_protocol_http.c xrsr_protocol_http_log_filter.c
 libxrsr_la_CFLAGS  += -DHTTP_ENABLED
 libxrsr_la_LDFLAGS += -lcurl
+
+xrsr_protocol_http_log_filter.c: xrsr_protocol_http_log_filter.hash
+	${STAGING_BINDIR_NATIVE}/gperf --output-file=$(srcdir)/xrsr_protocol_http_log_filter.c $(srcdir)/xrsr_protocol_http_log_filter.hash
 endif
 
 if WS_ENABLED
