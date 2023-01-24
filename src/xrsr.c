@@ -148,6 +148,7 @@ static void xrsr_msg_terminate                              (const xrsr_thread_p
 static void xrsr_msg_route_update                           (const xrsr_thread_params_t *params, xrsr_thread_state_t *state, void *msg);
 static void xrsr_msg_keyword_update                         (const xrsr_thread_params_t *params, xrsr_thread_state_t *state, void *msg);
 static void xrsr_msg_host_name_update                       (const xrsr_thread_params_t *params, xrsr_thread_state_t *state, void *msg);
+static void xrsr_msg_capture_config_update                  (const xrsr_thread_params_t *params, xrsr_thread_state_t *state, void *msg);
 static void xrsr_msg_power_mode_update                      (const xrsr_thread_params_t *params, xrsr_thread_state_t *state, void *msg);
 static void xrsr_msg_privacy_mode_update                    (const xrsr_thread_params_t *params, xrsr_thread_state_t *state, void *msg);
 static void xrsr_msg_privacy_mode_get                       (const xrsr_thread_params_t *params, xrsr_thread_state_t *state, void *msg);
@@ -168,12 +169,14 @@ static bool     xrsr_is_source_active(xrsr_src_t src);
 static bool     xrsr_is_group_active(uint32_t group);
 static uint32_t xrsr_source_to_group(xrsr_src_t src);
 static bool     xrsr_has_keyword_detector(xrsr_src_t src);
+static bool     xrsr_capture_config_apply(const xrsr_capture_config_t *capture_config);
 
 static const xrsr_msg_handler_t g_xrsr_msg_handlers[XRSR_QUEUE_MSG_TYPE_INVALID] = {
    xrsr_msg_terminate,
    xrsr_msg_route_update,
    xrsr_msg_keyword_update,
    xrsr_msg_host_name_update,
+   xrsr_msg_capture_config_update,
    xrsr_msg_power_mode_update,
    xrsr_msg_privacy_mode_update,
    xrsr_msg_privacy_mode_get,
@@ -483,27 +486,8 @@ bool xrsr_open(const char *host_name, const xrsr_route_t routes[], const xrsr_ke
    g_xrsr.xrsr_xraudio_object = xrsr_xraudio_create(XRSR_KEYWORD_PHRASE, sensitivity, xraudio_power_mode, privacy_mode, json_obj_xraudio);
 
    if(capture_config != NULL) {
-      if(capture_config->delete_files) {
-         xrsr_xraudio_internal_capture_delete_files(g_xrsr.xrsr_xraudio_object, capture_config->dir_path);
-      }
-      if(capture_config->enable) {
-         xraudio_internal_capture_params_t capture_params;
-         capture_params.enable        = capture_config->enable;
-         capture_params.file_qty_max  = capture_config->file_qty_max;
-         capture_params.file_size_max = capture_config->file_size_max;
-
-         if(capture_config->dir_path == NULL) {
-            XLOGD_ERROR("dir path is NULL");
-         } else {
-            g_xrsr.capture_dir_path = strdup(capture_config->dir_path);
-
-            if(g_xrsr.capture_dir_path == NULL) {
-               XLOGD_ERROR("out of memory");
-            } else {
-               capture_params.dir_path = g_xrsr.capture_dir_path;
-               xrsr_xraudio_internal_capture_params_set(g_xrsr.xrsr_xraudio_object, &capture_params);
-            }
-         }
+      if(!xrsr_capture_config_apply(capture_config)) {
+         XLOGD_ERROR("unable to apply capture config");
       }
    }
 
@@ -968,6 +952,66 @@ bool xrsr_keyword_sensitivity_limits_get(float *sensitivity_min, float *sensitiv
    sem_destroy(&semaphore);
 
    return(result);
+}
+
+bool xrsr_capture_config_set(const xrsr_capture_config_t *capture_config) {
+   if(!g_xrsr.opened) {
+      XLOGD_ERROR("not opened");
+      return(false);
+   }
+   if(capture_config == NULL) {
+      XLOGD_ERROR("invalid parameter");
+      return(false);
+   }
+
+   sem_t semaphore;
+   sem_init(&semaphore, 0, 0);
+
+   // Send the capture configuration information
+   xrsr_queue_msg_capture_config_update_t msg;
+   msg.header.type    = XRSR_QUEUE_MSG_TYPE_CAPTURE_CONFIG_UPDATE;
+   msg.semaphore      = &semaphore;
+   msg.capture_config = capture_config;
+
+   xrsr_queue_msg_push(xrsr_msgq_fd_get(), (const char *)&msg, sizeof(msg));
+   sem_wait(&semaphore);
+   sem_destroy(&semaphore);
+
+   return(true);
+}
+
+bool xrsr_capture_config_apply(const xrsr_capture_config_t *capture_config) {
+   if(capture_config->delete_files) {
+      xrsr_xraudio_internal_capture_delete_files(g_xrsr.xrsr_xraudio_object, capture_config->dir_path);
+   }
+   if(capture_config->enable) {
+      XLOGD_INFO("delete files <%s> enable <YES> file qty max <%u> size max <%u>", capture_config->delete_files ? "YES" : "NO", capture_config->file_qty_max, capture_config->file_size_max);
+      xraudio_internal_capture_params_t capture_params;
+      capture_params.enable        = capture_config->enable;
+      capture_params.file_qty_max  = capture_config->file_qty_max;
+      capture_params.file_size_max = capture_config->file_size_max;
+
+      if(capture_config->dir_path == NULL) {
+         XLOGD_ERROR("dir path is NULL");
+         return(false);
+      } else {
+         if(g_xrsr.capture_dir_path != NULL) {
+            free(g_xrsr.capture_dir_path);
+         }
+         g_xrsr.capture_dir_path = strdup(capture_config->dir_path);
+
+         if(g_xrsr.capture_dir_path == NULL) {
+            XLOGD_ERROR("out of memory");
+            return(false);
+         } else {
+            capture_params.dir_path = g_xrsr.capture_dir_path;
+            xrsr_xraudio_internal_capture_params_set(g_xrsr.xrsr_xraudio_object, &capture_params);
+         }
+      }
+   } else {
+      XLOGD_INFO("delete files <%s> enable <NO>", capture_config->delete_files ? "YES" : "NO");
+   }
+   return(true);
 }
 
 bool xrsr_power_mode_set(xrsr_power_mode_t power_mode) {
@@ -1484,6 +1528,20 @@ void xrsr_msg_host_name_update(const xrsr_thread_params_t *params, xrsr_thread_s
 
    if(host_name_update->semaphore != NULL) {
       sem_post(host_name_update->semaphore);
+   }
+}
+
+void xrsr_msg_capture_config_update(const xrsr_thread_params_t *params, xrsr_thread_state_t *state, void *msg) {
+   xrsr_queue_msg_capture_config_update_t *capture_config_update = (xrsr_queue_msg_capture_config_update_t *)msg;
+   if(capture_config_update->capture_config == NULL) {
+      XLOGD_ERROR("NULL capture config");
+   } else {
+      if(!xrsr_capture_config_apply(capture_config_update->capture_config)) {
+         XLOGD_ERROR("unable to apply capture config");
+      }
+   }
+   if(capture_config_update->semaphore != NULL) {
+      sem_post(capture_config_update->semaphore);
    }
 }
 

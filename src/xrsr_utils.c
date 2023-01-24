@@ -68,6 +68,7 @@ const char *xrsr_queue_msg_type_str(xrsr_queue_msg_type_t type) {
       case XRSR_QUEUE_MSG_TYPE_ROUTE_UPDATE:                            return("ROUTE_UPDATE");
       case XRSR_QUEUE_MSG_TYPE_KEYWORD_UPDATE:                          return("KEYWORD_UPDATE");
       case XRSR_QUEUE_MSG_TYPE_HOST_NAME_UPDATE:                        return("HOST_NAME_UPDATE");
+      case XRSR_QUEUE_MSG_TYPE_CAPTURE_CONFIG_UPDATE:                   return("CAPTURE_CONFIG_UPDATE");
       case XRSR_QUEUE_MSG_TYPE_POWER_MODE_UPDATE:                       return("POWER_MODE_UPDATE");
       case XRSR_QUEUE_MSG_TYPE_PRIVACY_MODE_UPDATE:                     return("PRIVACY_MODE_UPDATE");
       case XRSR_QUEUE_MSG_TYPE_PRIVACY_MODE_GET:                        return("PRIVACY_MODE_GET");

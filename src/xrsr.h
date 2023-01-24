@@ -528,6 +528,12 @@ bool xrsr_keyword_config_set(const xrsr_keyword_config_t *keyword_config);
 /// @return The function returns true if successful or false otherwise
 bool xrsr_keyword_sensitivity_limits_get(float *sensitivity_min, float *sensitivity_max);
 
+/// @brief Sets the capture configuration
+/// @details Replaces the current capture configuration.
+/// @param[in] capture_config Capture configuration information.
+/// @return The function returns true if successful or false otherwise.
+bool xrsr_capture_config_set(const xrsr_capture_config_t *capture_config);
+
 /// @brief Sets the speech router power mode
 /// @details Replaces the current power mode. This call is synchronous and will block until completion or an error occurs.
 /// @param[in] power_mode Power mode.

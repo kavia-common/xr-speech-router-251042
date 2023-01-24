@@ -37,22 +37,23 @@ typedef enum {
    XRSR_QUEUE_MSG_TYPE_ROUTE_UPDATE                            =  1,
    XRSR_QUEUE_MSG_TYPE_KEYWORD_UPDATE                          =  2,
    XRSR_QUEUE_MSG_TYPE_HOST_NAME_UPDATE                        =  3,
-   XRSR_QUEUE_MSG_TYPE_POWER_MODE_UPDATE                       =  4,
-   XRSR_QUEUE_MSG_TYPE_PRIVACY_MODE_UPDATE                     =  5,
-   XRSR_QUEUE_MSG_TYPE_PRIVACY_MODE_GET                        =  6,
-   XRSR_QUEUE_MSG_TYPE_XRAUDIO_GRANTED                         =  7,
-   XRSR_QUEUE_MSG_TYPE_XRAUDIO_REVOKED                         =  8,
-   XRSR_QUEUE_MSG_TYPE_XRAUDIO_EVENT                           =  9,
-   XRSR_QUEUE_MSG_TYPE_KEYWORD_DETECTED                        = 10,
-   XRSR_QUEUE_MSG_TYPE_KEYWORD_DETECT_ERROR                    = 11,
-   XRSR_QUEUE_MSG_TYPE_KEYWORD_DETECT_SENSITIVITY_LIMITS_GET   = 12,
-   XRSR_QUEUE_MSG_TYPE_SESSION_BEGIN                           = 13,
-   XRSR_QUEUE_MSG_TYPE_SESSION_CONFIG_IN                       = 14,
-   XRSR_QUEUE_MSG_TYPE_SESSION_TERMINATE                       = 15,
-   XRSR_QUEUE_MSG_TYPE_SESSION_CAPTURE_START                   = 16,
-   XRSR_QUEUE_MSG_TYPE_SESSION_CAPTURE_STOP                    = 17,
-   XRSR_QUEUE_MSG_TYPE_THREAD_POLL                             = 18,
-   XRSR_QUEUE_MSG_TYPE_INVALID                                 = 19,
+   XRSR_QUEUE_MSG_TYPE_CAPTURE_CONFIG_UPDATE                   =  4,
+   XRSR_QUEUE_MSG_TYPE_POWER_MODE_UPDATE                       =  5,
+   XRSR_QUEUE_MSG_TYPE_PRIVACY_MODE_UPDATE                     =  6,
+   XRSR_QUEUE_MSG_TYPE_PRIVACY_MODE_GET                        =  7,
+   XRSR_QUEUE_MSG_TYPE_XRAUDIO_GRANTED                         =  8,
+   XRSR_QUEUE_MSG_TYPE_XRAUDIO_REVOKED                         =  9,
+   XRSR_QUEUE_MSG_TYPE_XRAUDIO_EVENT                           = 10,
+   XRSR_QUEUE_MSG_TYPE_KEYWORD_DETECTED                        = 11,
+   XRSR_QUEUE_MSG_TYPE_KEYWORD_DETECT_ERROR                    = 12,
+   XRSR_QUEUE_MSG_TYPE_KEYWORD_DETECT_SENSITIVITY_LIMITS_GET   = 13,
+   XRSR_QUEUE_MSG_TYPE_SESSION_BEGIN                           = 14,
+   XRSR_QUEUE_MSG_TYPE_SESSION_CONFIG_IN                       = 15,
+   XRSR_QUEUE_MSG_TYPE_SESSION_TERMINATE                       = 16,
+   XRSR_QUEUE_MSG_TYPE_SESSION_CAPTURE_START                   = 17,
+   XRSR_QUEUE_MSG_TYPE_SESSION_CAPTURE_STOP                    = 18,
+   XRSR_QUEUE_MSG_TYPE_THREAD_POLL                             = 19,
+   XRSR_QUEUE_MSG_TYPE_INVALID                                 = 20,
 } xrsr_queue_msg_type_t;
 
 typedef enum {
@@ -155,6 +156,12 @@ typedef struct {
    sem_t *                      semaphore;
    const char *                 host_name;
 } xrsr_queue_msg_host_name_update_t;
+
+typedef struct {
+   xrsr_queue_msg_header_t      header;
+   sem_t *                      semaphore;
+   const xrsr_capture_config_t *capture_config;
+} xrsr_queue_msg_capture_config_update_t;
 
 typedef struct {
    xrsr_queue_msg_header_t      header;
