@@ -63,7 +63,7 @@ static bool        xrsr_ws_ocsp_response_check(SSL *ssl, OCSP_RESPONSE *ocsp_res
 static int g_xrsr_ws_ex_data_index;
 
 // This function kicks off the session
-void xrsr_protocol_handler_ws(xrsr_src_t src, bool retry, bool user_initiated, xraudio_input_format_t xraudio_format, xraudio_keyword_detector_result_t *detector_result, const char* transcription_in, bool low_latency) {
+void xrsr_protocol_handler_ws(xrsr_src_t src, bool retry, bool user_initiated, xraudio_input_format_t xraudio_format, xraudio_keyword_detector_result_t *detector_result, const char* transcription_in, bool low_latency, bool low_cpu_util) {
    xrsr_queue_msg_session_begin_t msg;
    msg.header.type     = XRSR_QUEUE_MSG_TYPE_SESSION_BEGIN;
    msg.src             = src;
@@ -71,6 +71,7 @@ void xrsr_protocol_handler_ws(xrsr_src_t src, bool retry, bool user_initiated, x
    msg.user_initiated  = user_initiated;
    msg.xraudio_format  = xraudio_format;
    msg.low_latency     = low_latency;
+   msg.low_cpu_util    = low_cpu_util;
    if(detector_result == NULL) {
       msg.has_result = false;
       memset(&msg.detector_result, 0, sizeof(msg.detector_result));
@@ -546,7 +547,7 @@ bool xrsr_ws_audio_stream(xrsr_state_ws_t *ws, xrsr_src_t src) {
 
    // Continue streaming audio to the websocket
    int pipe_fd_read = -1;
-   if(!xrsr_speech_stream_begin(ws->uuid, ws->audio_src, ws->dst_index, ws->xraudio_format, ws->user_initiated, ws->low_latency, &pipe_fd_read)) {
+   if(!xrsr_speech_stream_begin(ws->uuid, ws->audio_src, ws->dst_index, ws->xraudio_format, ws->user_initiated, ws->low_latency, ws->low_cpu_util, &pipe_fd_read)) {
       XLOGD_ERROR("src <%s> xrsr_speech_stream_begin failed", xrsr_src_str(ws->audio_src));
       // perform clean up of the session
       xrsr_ws_speech_session_end(ws, XRSR_SESSION_END_REASON_ERROR_AUDIO_BEGIN);

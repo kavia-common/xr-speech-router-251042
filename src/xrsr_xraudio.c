@@ -510,7 +510,7 @@ void xrsr_xraudio_keyword_detected(xrsr_xraudio_object_t object, xrsr_queue_msg_
    XLOGD_INFO("Keyword detected for source <%s>", xrsr_src_str(src));
 
    // Call the appropriate handler based on the source
-   xrsr_session_begin(src, user_initiated, msg->xraudio_format, detector_result, NULL, false);
+   xrsr_session_begin(src, user_initiated, msg->xraudio_format, detector_result, NULL, false, false);
 }
 
 void xrsr_xraudio_keyword_detect_error(xrsr_xraudio_object_t object, xraudio_devices_input_t source) {
@@ -567,7 +567,7 @@ void xrsr_xraudio_keyword_detect_error(xrsr_xraudio_object_t object, xraudio_dev
    }
 }
 
-bool xrsr_xraudio_stream_begin(xrsr_xraudio_object_t object, const char *stream_id, xraudio_devices_input_t source, bool user_initiated, xraudio_input_format_t *format_decoded, xraudio_dst_pipe_t dsts[], uint16_t stream_time_min, uint32_t keyword_begin, uint32_t keyword_duration, uint32_t frame_duration, bool low_latency) {
+bool xrsr_xraudio_stream_begin(xrsr_xraudio_object_t object, const char *stream_id, xraudio_devices_input_t source, bool user_initiated, xraudio_input_format_t *format_decoded, xraudio_dst_pipe_t dsts[], uint16_t stream_time_min, uint32_t keyword_begin, uint32_t keyword_duration, uint32_t frame_duration, bool low_latency, bool low_cpu_util) {
    xrsr_xraudio_obj_t *obj = (xrsr_xraudio_obj_t *)object;
 
    if(!xrsr_xraudio_object_is_valid(obj)) {
@@ -595,15 +595,23 @@ bool xrsr_xraudio_stream_begin(xrsr_xraudio_object_t object, const char *stream_
       frame_group_quantity = XRAUDIO_INPUT_MIN_FRAME_GROUP_QTY;
    }
 
-   xraudio_stream_latency_mode_t latency_mode = (low_latency) ? XRAUDIO_STREAM_LATENCY_LOW : XRAUDIO_STREAM_LATENCY_NORMAL;
+   xraudio_stream_latency_mode_t  latency_mode  = (low_latency)  ? XRAUDIO_STREAM_LATENCY_LOW  : XRAUDIO_STREAM_LATENCY_NORMAL;
+   xraudio_stream_cpu_util_mode_t cpu_util_mode = (low_cpu_util) ? XRAUDIO_STREAM_CPU_UTIL_LOW : XRAUDIO_STREAM_CPU_UTIL_NORMAL;
 
-   XLOGD_INFO("stream id <%s> source <%s> latency <%s> user <%s> pipe <%d, %d> frame size <%llu> group qty <%u> duration <%u> usecs", stream_id, xraudio_devices_input_str(source), xraudio_stream_latency_mode_str(latency_mode), user_initiated ? "YES" : "NO", dsts[0].pipe, dsts[1].pipe, frame_byte_qty, frame_group_quantity, frame_duration);
+   XLOGD_INFO("stream id <%s> source <%s> latency <%s> cpu <%s> user <%s> pipe <%d, %d> frame size <%llu> group qty <%u> duration <%u> usecs", stream_id, xraudio_devices_input_str(source), xraudio_stream_latency_mode_str(latency_mode), xraudio_stream_cpu_util_mode_str(cpu_util_mode), user_initiated ? "YES" : "NO", dsts[0].pipe, dsts[1].pipe, frame_byte_qty, frame_group_quantity, frame_duration);
 
    xraudio_result_t result = XRAUDIO_RESULT_OK;
    if(latency_mode != XRAUDIO_STREAM_LATENCY_NORMAL) {
       result = xraudio_stream_latency_mode_set(obj->xraudio_obj, source, latency_mode);
       if(result != XRAUDIO_RESULT_OK) {
          XLOGD_WARN("unable to set stream to low latency <%s>", xraudio_result_str(result));
+      }
+   }
+
+   if(cpu_util_mode != XRAUDIO_STREAM_CPU_UTIL_NORMAL) {
+      result = xraudio_stream_cpu_util_mode_set(obj->xraudio_obj, source, cpu_util_mode);
+      if(result != XRAUDIO_RESULT_OK) {
+         XLOGD_WARN("unable to set stream to low cpu <%s>", xraudio_result_str(result));
       }
    }
 
@@ -753,7 +761,7 @@ void xrsr_xraudio_stream_event(xraudio_devices_input_t source, audio_in_callback
    xrsr_queue_msg_push(xrsr_msgq_fd_get(), (const char *)&msg, sizeof(msg));
 }
 
-bool xrsr_xraudio_session_request(xrsr_xraudio_object_t object, xrsr_src_t src, xraudio_input_format_t xraudio_format, const char* transcription_in, bool low_latency) {
+bool xrsr_xraudio_session_request(xrsr_xraudio_object_t object, xrsr_src_t src, xraudio_input_format_t xraudio_format, const char* transcription_in, bool low_latency, bool low_cpu_util) {
    xrsr_xraudio_obj_t *obj = (xrsr_xraudio_obj_t *)object;
 
    if(!xrsr_xraudio_object_is_valid(obj)) {
@@ -776,7 +784,7 @@ bool xrsr_xraudio_session_request(xrsr_xraudio_object_t object, xrsr_src_t src, 
       }
    }
 
-   xrsr_session_begin(src, true, xraudio_format, NULL, transcription_in, low_latency);
+   xrsr_session_begin(src, true, xraudio_format, NULL, transcription_in, low_latency, low_cpu_util);
 
    return(true);
 }

@@ -523,6 +523,7 @@ typedef struct {
 typedef struct {
    bool        delete_files;  ///< If true, previous files will be deleted.
    bool        enable;        ///< If true, internal capture will be enabled.
+   bool        use_curtail;   ///< If true, curtail will be used for the capture to continously capture until the end of the stream.
    uint32_t    file_qty_max;  ///< The maximum number of captured files to store (retains most recent files).
    uint32_t    file_size_max; ///< The maximum size (in bytes) of a single capture file.
    const char *dir_path;      ///< The full path the capture directory and a prefix for the files. (ie "/opt/logs/capture_")
@@ -616,7 +617,7 @@ bool xrsr_route(const xrsr_route_t routes[]);
 /// @param[in] format Audio output format for the session
 /// @param[in] transcription_in transcription input for a text-only session (no audio data streamed)
 /// @return The function returns true if successful or false otherwise.
-bool xrsr_session_request(xrsr_src_t src, xrsr_audio_format_t format, const char *transcription_in, bool low_latency);
+bool xrsr_session_request(xrsr_src_t src, xrsr_audio_format_t format, const char *transcription_in, bool low_latency, bool low_cpu_util);
 
 /// @brief Sets keyword info for a speech router session
 /// @details Provides the keyword begin point and duration.

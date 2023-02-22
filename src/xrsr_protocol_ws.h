@@ -59,6 +59,7 @@ typedef struct {
    xraudio_input_format_t       xraudio_format;
    bool                         user_initiated;
    bool                         low_latency;
+   bool                         low_cpu_util;
    int                          audio_pipe_fd_read;
    bool                         write_pending_bytes;
    uint8_t                      write_pending_retries;
@@ -100,7 +101,7 @@ typedef struct {
    bool                         detect_resume;
 } xrsr_state_ws_t;
 
-void xrsr_protocol_handler_ws(xrsr_src_t src, bool retry, bool user_initiated, xraudio_input_format_t xraudio_format, xraudio_keyword_detector_result_t *detector_result, const char* transcription_in, bool low_latency);
+void xrsr_protocol_handler_ws(xrsr_src_t src, bool retry, bool user_initiated, xraudio_input_format_t xraudio_format, xraudio_keyword_detector_result_t *detector_result, const char* transcription_in, bool low_latency, bool low_cpu_util);
 bool xrsr_ws_init(xrsr_state_ws_t *ws, xrsr_ws_params_t *params);
 void xrsr_ws_term(xrsr_state_ws_t *ws);
 bool xrsr_ws_update_dst_params(xrsr_state_ws_t *ws, xrsr_dst_param_ptrs_t *params);
