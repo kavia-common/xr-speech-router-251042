@@ -495,7 +495,7 @@ void xrsr_xraudio_keyword_detected(xrsr_xraudio_object_t object, xrsr_queue_msg_
    // Stop the detector
    xrsr_xraudio_keyword_detect_stop(obj);
 
-   if((uint32_t)current_session_src < XRSR_SRC_INVALID && current_session_src != src) {
+   if((uint32_t)current_session_src < XRSR_SRC_INVALID) {
       XLOGD_WARN("Rejecting keyword detected from source <%s>, session in progress on source <%s>.  Restarting keyword detector...", xrsr_src_str(src), xrsr_src_str(current_session_src));
       obj->session_rejected = true;
       xrsr_xraudio_keyword_detect_start(obj);   //xrsr_xraudio_keyword_detect_stop() needs to be called before this.
