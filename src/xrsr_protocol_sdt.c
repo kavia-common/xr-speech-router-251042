@@ -172,7 +172,7 @@ bool xrsr_sdt_connect(xrsr_state_sdt_t *sdt, xrsr_url_parts_t *url_parts, xrsr_s
    sdt->audio_src      = audio_src;
    sdt->xraudio_format = xraudio_format;
 
-   strncpy(sdt->url, url_parts->urle, sizeof(sdt->url)); // Copy main url
+   strlcpy(sdt->url, url_parts->urle, sizeof(sdt->url)); // Copy main url
 
    XLOGD_INFO("local host <%s> remote host <%s> port <%s> url <%s> deferred <%s> sat <%s> family <%s> retry period <%u> ms", sdt->local_host_name, url_parts->host, url_parts->port_str, xrsr_mask_pii() ? "***" : sdt->url, (deferred) ? "YES" : "NO", (sat_token == NULL) ? "NO" : "YES", xrsr_address_family_str(url_parts->family), sdt->timeout_session);
 
@@ -511,11 +511,7 @@ void St_Sdt_Connecting(tStateEvent *pEvent, eStateAction eAction, BOOL *bGuardRe
          if(!xrsr_sdt_connect_new(sdt)) {
             rdkx_timestamp_t timestamp;
             rdkx_timestamp_get(&timestamp);
-            if(rdkx_timestamp_cmp(timestamp,sdt->retry_timestamp_end) >= 0) {
-               xrsr_sdt_event(sdt, SM_EVENT_CONNECTED, true);
-            } else {
-               xrsr_sdt_event(sdt, SM_EVENT_CONNECTED, true);
-            }
+            xrsr_sdt_event(sdt, SM_EVENT_CONNECTED, true);
 
          } else {
             rdkx_timestamp_t timeout;

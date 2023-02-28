@@ -380,7 +380,7 @@ bool xrsr_http_connect(xrsr_state_http_t *http, xrsr_url_parts_t *url_parts, xrs
         http->chunk = curl_slist_append(http->chunk, "Content-Type:text/plain");
 
         char transcription_payload[XRSR_SESSION_BY_TEXT_MAX_LENGTH];
-        snprintf(transcription_payload, sizeof(transcription_payload), "%s", transcription_in ? transcription_in : "");
+        snprintf(transcription_payload, sizeof(transcription_payload), "%s", transcription_in );
         transcription_payload[sizeof(transcription_payload)-1] = '\0';  //A bit redundant since snprintf does this, but let's be certain because CURLOPT_COPYPOSTFIELDS requires it
         CURL_EASY_SETOPT(http->easy_handle, CURLOPT_COPYPOSTFIELDS, transcription_payload);
     } else {
@@ -654,7 +654,7 @@ void xrsr_http_handle_fds(xrsr_state_http_t *http, int size, fd_set *readfds, fd
                     curl_easy_getinfo(temp->easy_handle, CURLINFO_PRIMARY_IP, &primary_ip);
                     if(primary_ip && primary_ip[0] != '\0') {
                        errno_t safe_rc = -1;
-                       strncpy_s(temp->session_stats.server_ip, sizeof(temp->session_stats.server_ip), primary_ip, XRSR_SESSION_IP_LEN_MAX-1);
+                       safe_rc = strncpy_s(temp->session_stats.server_ip, sizeof(temp->session_stats.server_ip), primary_ip, XRSR_SESSION_IP_LEN_MAX-1);
                        ERR_CHK(safe_rc);
                     }
                     curl_easy_getinfo(temp->easy_handle, CURLINFO_CONNECT_TIME, &temp->session_stats.time_connect);

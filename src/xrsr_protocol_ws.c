@@ -1535,6 +1535,7 @@ noPollPtr xrsr_ws_ssl_ctx_creator(noPollCtx * ctx, noPollConn * conn, noPollConn
       SSL_CTX_set_verify_depth(ssl_ctx, sk_X509_num(cert_x509->chain));
    } else if(cert->type != XRSR_CERT_TYPE_NONE) {
       XLOGD_ERROR("invalid cert type <%d>", cert->type);
+      SSL_CTX_free(ssl_ctx);
       return(NULL);
    }
 
@@ -1757,6 +1758,10 @@ bool xrsr_ws_ocsp_verify(SSL *ssl, bool allow_expired, bool allow_revoked) {
 
 bool xrsr_ws_ocsp_response_check(SSL *ssl, OCSP_RESPONSE *ocsp_response, bool allow_expired, bool allow_revoked) {
    // Validate OCSP response
+   if(!ocsp_response) {
+      XLOGD_ERROR("Invalid ocsp_response");
+      return false;
+   }
    OCSP_BASICRESP *ocsp_rsp_basic = NULL;
    OCSP_CERTID *   ocsp_cert_id   = NULL;
 

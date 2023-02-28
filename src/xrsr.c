@@ -2036,7 +2036,7 @@ void xrsr_callback_session_config_in_http(const uuid_t uuid, xrsr_session_config
    const char **query_strs = config_in->http.query_strs;
 
    while(*query_strs != NULL) {
-      if(i >= XRSR_QUERY_STRING_QTY_MAX) {
+      if(i >= XRSR_QUERY_STRING_QTY_MAX - 1) {
          XLOGD_WARN("maximum query string elements reached");
          break;
       }
@@ -2072,7 +2072,7 @@ void xrsr_callback_session_config_in_ws(const uuid_t uuid, xrsr_session_config_i
    const char **query_strs = config_in->ws.query_strs;
 
    while(*query_strs != NULL) {
-      if(i >= XRSR_QUERY_STRING_QTY_MAX) {
+      if(i >= XRSR_QUERY_STRING_QTY_MAX - 1) {
          XLOGD_WARN("maximum query string elements reached");
          break;
       }
