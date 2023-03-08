@@ -1690,14 +1690,14 @@ nopoll_bool xrsr_ws_ssl_post_check_cb(noPollCtx *ctx, noPollConn *conn, noPollPt
       return(nopoll_false);
    }
 
-   bool cert_match = false;
-   if(0 == X509_cmp(cert_client, cert_server) && (0 == strcmp(conn->host_name, "localhost") || (0 == strcmp(conn->host_name, "127.0.0.1")))) {
-      XLOGD_INFO("cert match - host name <%s>", conn->host_name); // Server is local host and it has the same certificate as the client. Host verification and OCSP will be skipped.
-      cert_match = true;
+   bool local_host = false;
+   if((0 == strcmp(conn->host_name, "localhost")) || (0 == strcmp(conn->host_name, "127.0.0.1"))) {
+      XLOGD_INFO("local host - host name <%s>", conn->host_name); // Server is local host. Host verification and OCSP will be skipped.
+      local_host = true;
    }
 
    #ifdef XRSR_HOSTNAME_VERIFY_POST_CHECK
-   if(ws->session_config_in.ws.host_verify && !cert_match) {
+   if(ws->session_config_in.ws.host_verify && !local_host) {
       // checks if the certificate Subject Alternative Name (SAN) or Subject CommonName (CN) matches the specified hostname
       int rc = X509_check_host(cert_server, conn->host_name, 0, 0, NULL);
       if(rc != 1) {
@@ -1712,7 +1712,7 @@ nopoll_bool xrsr_ws_ssl_post_check_cb(noPollCtx *ctx, noPollConn *conn, noPollPt
 
    X509_free(cert_server);
 
-   if(ws->session_config_in.ws.ocsp_verify && !cert_match) {
+   if(ws->session_config_in.ws.ocsp_verify && !local_host) {
       XLOGD_INFO("OCSP verification");
       if(!xrsr_ws_ocsp_verify(conn->ssl, ws->session_config_in.ws.ocsp_expired_allow, ws->session_config_in.ws.cert_revoked_allow)) {
          XLOGD_ERROR("OCSP verification failed");
