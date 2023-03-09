@@ -304,10 +304,18 @@ bool xrsr_http_init(xrsr_state_http_t *http, bool debug) {
     return(true);
 }
 
-void xrsr_http_term(xrsr_state_http_t *http) {
+void xrsr_http_term(xrsr_state_http_t *http, bool closing) {
     if(NULL == http) {
         XLOGD_ERROR("NULL xrsr_state_http_t");
         return;
+    }
+
+    if(closing) {
+       // Set timer id to invalid so that the call to xrsr_http_reset in the event handler below does not attempt to remove it
+       // Otherwise it would fail the thread id check in xr-timer since this call is not in xrsr thread context.
+       http->timer_obj       = RDXK_TIMER_OBJ_INVALID;
+       http->timer_id_rsp    = RDXK_TIMER_ID_INVALID;
+       g_http.timer_id_multi = RDXK_TIMER_ID_INVALID;
     }
 
     xrsr_http_event(http, SM_EVENT_TERMINATE, false);
@@ -356,7 +364,7 @@ bool xrsr_http_connect(xrsr_state_http_t *http, xrsr_url_parts_t *url_parts, xrs
     http->easy_handle = curl_easy_init();
     if(NULL == http->easy_handle) {
         XLOGD_ERROR("failed to init easy-handle");
-        xrsr_http_term(http);
+        xrsr_http_term(http, false);
         return(false);
     }
 

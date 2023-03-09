@@ -671,7 +671,7 @@ void xrsr_route_free(xrsr_src_t src, bool closing) {
             #ifdef HTTP_ENABLED
             case XRSR_PROTOCOL_HTTP:
             case XRSR_PROTOCOL_HTTPS: {
-               xrsr_http_term(&dst->conn_state.http);
+               xrsr_http_term(&dst->conn_state.http, closing);
                dst->initialized = false;
                break;
             }

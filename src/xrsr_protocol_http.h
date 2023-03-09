@@ -73,7 +73,7 @@ typedef struct {
 
 void xrsr_protocol_handler_http(xrsr_src_t src, bool retry, bool user_initiated, xraudio_input_format_t xraudio_format, xraudio_keyword_detector_result_t *detector_result, const char* transcription_in, bool low_latency, bool low_cpu_util);
 bool xrsr_http_init(xrsr_state_http_t *http, bool debug);
-void xrsr_http_term(xrsr_state_http_t *http);
+void xrsr_http_term(xrsr_state_http_t *http, bool closing);
 void xrsr_http_terminate(xrsr_state_http_t *http);
 void xrsr_http_fd_set(xrsr_state_http_t *http, int size, int *nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds);
 void xrsr_http_handle_fds(xrsr_state_http_t *http, int size, fd_set *readfds, fd_set *writefds, fd_set *exceptfds);
