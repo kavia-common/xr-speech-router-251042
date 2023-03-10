@@ -465,10 +465,6 @@ bool xrsr_http_connect(xrsr_state_http_t *http, xrsr_url_parts_t *url_parts, xrs
     ERR_CHK(safe_rc);
 
     if(query_strs != NULL && *query_strs != NULL) { // add attribute-value pairs to the query string
-      if(url_parts->path[0] == '\0') { // Handle case where the "/" may also be omitted if neither <path> nor <searchpart> is present.
-         strlcat(url, "/", sizeof(url));
-      }
-
        bool delimit = url_parts->has_param;
        if(!url_parts->has_query) {
           strlcat(url, "?", sizeof(url));
