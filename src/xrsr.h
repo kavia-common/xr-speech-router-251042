@@ -352,6 +352,7 @@ typedef struct {
    const char * detector_name;    ///< Name of keyword detector that triggered
    const char * dsp_name;         ///< Name of DSP preprocessing in use
    float        dynamic_gain;     ///< Dynamic gain value calculated after keyword detection
+   float        sensitivity;      ///< Sensitivity of the keyword detector
 } xrsr_keyword_detector_result_t;
 
 /// @brief XRSR destination params structure

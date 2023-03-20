@@ -1822,6 +1822,7 @@ void xrsr_msg_session_begin(const xrsr_thread_params_t *params, xrsr_thread_stat
          detector_result.detector_name    = begin->detector_result.detector_name;
          detector_result.dsp_name         = begin->detector_result.dsp_name;
          detector_result.dynamic_gain     = begin->detector_result.channels[begin->detector_result.chan_selected].dynamic_gain;
+         detector_result.sensitivity      = begin->detector_result.sensitivity;
 
          detector_result_ptr   = &detector_result;
 
