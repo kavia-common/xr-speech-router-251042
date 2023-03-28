@@ -646,6 +646,12 @@ bool xrsr_session_capture_stop(void);
 /// @return The function has no return value.
 void xrsr_session_terminate(xrsr_src_t src);
 
+/// @brief XRSR session audio stream start
+/// @details Starts a subsequent audio stream on the current session if it is still in progress.
+/// @param[in] src Source type
+/// @return The function has no return value.
+void xrsr_session_audio_stream_start(xrsr_src_t src);
+
 /// @brief Close the speech router interface
 /// @details Closes the interface and frees all associated resources.
 /// @return The function has no return value.
@@ -688,10 +694,16 @@ const char *xrsr_stream_end_reason_str(xrsr_stream_end_reason_t type);
 const char *xrsr_protocol_str(xrsr_protocol_t type);
 
 /// @brief Convert enum to a string
-/// @details Retrieves the detailed version information for the DGA component.
+/// @details Retrieves the string.
 /// @param[in] type Receive message type
 /// @return The function returns a read-only string representation of the receive message type.
 const char *xrsr_recv_msg_str(xrsr_recv_msg_t type);
+
+/// @brief Convert enum to a string
+/// @details Retrieves the string.
+/// @param[in] type Receive event type
+/// @return The function returns a read-only string representation of the receive event type.
+const char *xrsr_recv_event_str(xrsr_recv_event_t type);
 
 /// @brief Convert enum to a string
 /// @details Returns a NULL-terminated string representation of the audio container type.

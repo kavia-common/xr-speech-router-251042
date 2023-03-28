@@ -69,6 +69,7 @@ typedef struct {
    xrsr_audio_stats_t           audio_stats;
    bool                         on_close;
    int                          close_status;
+   bool                         requested_more_audio;
 
    sem_t                        msg_out_semaphore;
    uint8_t                      msg_out_count;
@@ -111,7 +112,7 @@ void xrsr_ws_handle_fds(xrsr_state_ws_t *ws, fd_set *readfds, fd_set *writefds, 
 bool xrsr_ws_connect(xrsr_state_ws_t *ws, xrsr_url_parts_t *url_parts, xrsr_src_t audio_src, xraudio_input_format_t xraudio_format, bool user_initiated, bool is_retry, bool deferred, const char **query_strs);
 bool xrsr_ws_conn_is_ready(xrsr_state_ws_t *ws);
 void xrsr_ws_terminate(xrsr_state_ws_t *ws);
-bool xrsr_ws_audio_stream(xrsr_state_ws_t *ws, xrsr_src_t src);
+bool xrsr_ws_audio_stream(xrsr_state_ws_t *ws, xrsr_src_t src, bool create_stream, bool subsequent);
 int  xrsr_ws_send_binary(xrsr_state_ws_t *ws, const uint8_t *buffer, uint32_t length);
 int  xrsr_ws_send_text(xrsr_state_ws_t *ws, const uint8_t *buffer, uint32_t length);
 int  xrsr_ws_read_pending(xrsr_state_ws_t *ws);

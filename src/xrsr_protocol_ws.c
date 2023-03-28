@@ -540,7 +540,7 @@ void xrsr_ws_terminate(xrsr_state_ws_t *ws) {
 }
 
 // TODO, work on this function
-bool xrsr_ws_audio_stream(xrsr_state_ws_t *ws, xrsr_src_t src) {
+bool xrsr_ws_audio_stream(xrsr_state_ws_t *ws, xrsr_src_t src, bool create_stream, bool subsequent) {
    if(ws == NULL) {
       XLOGD_ERROR("NULL xrsr_state_ws_t");
       return(false);
@@ -553,7 +553,7 @@ bool xrsr_ws_audio_stream(xrsr_state_ws_t *ws, xrsr_src_t src) {
 
    // Continue streaming audio to the websocket
    int pipe_fd_read = -1;
-   if(!xrsr_speech_stream_begin(ws->uuid, ws->audio_src, ws->dst_index, ws->xraudio_format, ws->user_initiated, ws->low_latency, ws->low_cpu_util, &pipe_fd_read)) {
+   if(!xrsr_speech_stream_begin(ws->uuid, ws->audio_src, ws->dst_index, ws->xraudio_format, ws->user_initiated, ws->low_latency, ws->low_cpu_util, create_stream, subsequent, &pipe_fd_read)) {
       XLOGD_ERROR("src <%s> xrsr_speech_stream_begin failed", xrsr_src_str(ws->audio_src));
       // perform clean up of the session
       xrsr_ws_speech_session_end(ws, XRSR_SESSION_END_REASON_ERROR_AUDIO_BEGIN);
@@ -562,9 +562,13 @@ bool xrsr_ws_audio_stream(xrsr_state_ws_t *ws, xrsr_src_t src) {
 
    ws->audio_pipe_fd_read = pipe_fd_read;
 
-   char uuid_str[37] = {'\0'};
-   uuid_unparse_lower(ws->uuid, uuid_str);
-   xrsr_session_stream_begin(ws->uuid, uuid_str, ws->audio_src, ws->dst_index);
+   if(subsequent) { // Trigger start of stream event
+      xrsr_ws_event(ws, SM_EVENT_SOS, false);
+   } else {
+      char uuid_str[37] = {'\0'};
+      uuid_unparse_lower(ws->uuid, uuid_str);
+      xrsr_session_stream_begin(ws->uuid, uuid_str, ws->audio_src, ws->dst_index);
+   }
 
    return(true);
 }
@@ -668,6 +672,7 @@ void xrsr_ws_on_msg(xrsr_state_ws_t *ws, noPollConn *conn, noPollMsg *msg) {
       XLOGD_ERROR("src <%s> recv msg handler not available", xrsr_src_str(ws->audio_src));
    } else {
       if((*ws->handlers.recv_msg)(ws->handlers.data, msg_type, payload, size, &recv_event)) {
+         XLOGD_WARN("src <%s> app close", xrsr_src_str(ws->audio_src));
          // Close the connection
          xrsr_ws_event(ws, SM_EVENT_APP_CLOSE, false);
       }
@@ -847,8 +852,6 @@ void xrsr_ws_sm_init(xrsr_state_ws_t *ws) {
    if(ws) {
       ws->state_machine.mInstanceName = "wsSM";
       ws->state_machine.bInitFinished = false;
-
-      ws->state_machine.bInitFinished = FALSE; 
       ws->state_machine.activeEvtQueue.mpQData = ws->state_machine_events_active; 
       ws->state_machine.activeEvtQueue.mQSize = XRSR_WS_SM_EVENTS_MAX; 
       ws->state_machine.deferredEvtQueue.mpQData = NULL; 
@@ -1072,6 +1075,20 @@ void St_Ws_Connected(tStateEvent *pEvent, eStateAction eAction, BOOL *bGuardResp
       case ACT_ENTER: {
          rdkx_timestamp_t timeout;
          rdkx_timestamp_get(&timeout);
+
+         // Call connected handler
+         if(ws->handlers.connected == NULL) {
+            XLOGD_INFO("src <%s> connected handler not available", xrsr_src_str(ws->audio_src));
+         } else {
+            rdkx_timestamp_t timestamp;
+            rdkx_timestamp_get_realtime(&timestamp);
+            bool success = (*ws->handlers.connected)(ws->handlers.data, ws->uuid, xrsr_conn_send, (void *)ws, &timestamp);
+
+            if(!success) {
+               XLOGD_ERROR("src <%s> connect handler failed", xrsr_src_str(ws->audio_src));
+            }
+         }
+
          rdkx_timestamp_add_ms(&timeout, ws->connect_check_interval);
 
          ws->timer_id = rdkx_timer_insert(ws->timer_obj, timeout, xrsr_ws_process_timeout, ws);
@@ -1230,21 +1247,11 @@ void St_Ws_Streaming(tStateEvent *pEvent, eStateAction eAction, BOOL *bGuardResp
          break;
       }
       case ACT_ENTER: {
-         bool success = false;
-         // Call connected handler
-         if(ws->handlers.connected == NULL) {
-            XLOGD_INFO("src <%s> connected handler not available", xrsr_src_str(ws->audio_src));
-         } else {
-            rdkx_timestamp_t timestamp;
-            rdkx_timestamp_get_realtime(&timestamp);
-            success = (*ws->handlers.connected)(ws->handlers.data, ws->uuid, xrsr_conn_send, (void *)ws, &timestamp);
-         }
-
          char uuid_str[37] = {'\0'};
          uuid_unparse_lower(ws->uuid, uuid_str);
          xrsr_session_stream_begin(ws->uuid, uuid_str, ws->audio_src, ws->dst_index);
 
-         if (success && ws->is_session_by_text) {
+         if (ws->is_session_by_text) {
             xrsr_ws_event(ws, SM_EVENT_TEXT_SESSION_SUCCESS, true);
          }
          break;
@@ -1414,7 +1421,8 @@ void St_Ws_Connection_Retry(tStateEvent *pEvent, eStateAction eAction, BOOL *bGu
 bool xrsr_ws_is_established(xrsr_state_ws_t *ws) {
    bool ret = false;
    if(ws) {
-      if(SmInThisState(&ws->state_machine, &St_Ws_Established_Info) ||
+      if(SmInThisState(&ws->state_machine, &St_Ws_Connected_Info) ||
+         SmInThisState(&ws->state_machine, &St_Ws_Established_Info) ||
          SmInThisState(&ws->state_machine, &St_Ws_Streaming_Info) || 
          SmInThisState(&ws->state_machine, &St_Ws_TextOnlySession_Info)) {
          ret = true;

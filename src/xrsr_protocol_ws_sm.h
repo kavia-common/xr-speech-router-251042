@@ -27,22 +27,23 @@
 #define SM_EVENT_SESSION_BEGIN_STM        (1)
 #define SM_EVENT_DISCONNECTED             (2)
 #define SM_EVENT_STM                      (3)
-#define SM_EVENT_EOS                      (4)
-#define SM_EVENT_TERMINATE                (5)
-#define SM_EVENT_XRSR_ERROR               (6)
-#define SM_EVENT_TIMEOUT                  (7)
-#define SM_EVENT_CONNECTED                (8)
-#define SM_EVENT_RETRY                    (9)
-#define SM_EVENT_ESTABLISHED              (10)
-#define SM_EVENT_WS_CLOSE                 (11)
-#define SM_EVENT_CONNECT_TIMEOUT          (12)
-#define SM_EVENT_MSG_RECV                 (13)
-#define SM_EVENT_APP_CLOSE                (14)
-#define SM_EVENT_EOS_PIPE                 (15)
-#define SM_EVENT_WS_ERROR                 (16)
-#define SM_EVENT_AUDIO_ERROR              (17)
-#define SM_EVENT_ESTABLISH_TIMEOUT        (18)
-#define SM_EVENT_TEXT_SESSION_SUCCESS     (19)
+#define SM_EVENT_SOS                      (4)
+#define SM_EVENT_EOS                      (5)
+#define SM_EVENT_TERMINATE                (6)
+#define SM_EVENT_XRSR_ERROR               (7)
+#define SM_EVENT_TIMEOUT                  (8)
+#define SM_EVENT_CONNECTED                (9)
+#define SM_EVENT_RETRY                    (10)
+#define SM_EVENT_ESTABLISHED              (11)
+#define SM_EVENT_WS_CLOSE                 (12)
+#define SM_EVENT_CONNECT_TIMEOUT          (13)
+#define SM_EVENT_MSG_RECV                 (14)
+#define SM_EVENT_APP_CLOSE                (15)
+#define SM_EVENT_EOS_PIPE                 (16)
+#define SM_EVENT_WS_ERROR                 (17)
+#define SM_EVENT_AUDIO_ERROR              (18)
+#define SM_EVENT_ESTABLISH_TIMEOUT        (19)
+#define SM_EVENT_TEXT_SESSION_SUCCESS     (20)
 
 //-------------------------------------------------------------------------------
 // States
@@ -61,8 +62,8 @@ STATE_DECLARE( St_Ws_TextOnlySession );
 // St_Ws_Disconnected State Description ----------------------------------------------------------------
 tStateGuard St_Ws_Disconnected_NextStates[] = 
 {
-    { SM_EVENT_TERMINATE, &St_Ws_Disconnected_Info },
-    { SM_EVENT_SESSION_BEGIN, &St_Ws_Connecting_Info },
+    { SM_EVENT_TERMINATE,         &St_Ws_Disconnected_Info },
+    { SM_EVENT_SESSION_BEGIN,     &St_Ws_Connecting_Info },
     { SM_EVENT_SESSION_BEGIN_STM, &St_Ws_Buffering_Info }
 };
 
@@ -79,7 +80,7 @@ tStateInfo St_Ws_Disconnected_Info =
 // St_Ws_Disconnecting State Description ----------------------------------------------------------------
 tStateGuard St_Ws_Disconnecting_NextStates[] = 
 {
-    { SM_EVENT_TERMINATE, &St_Ws_Disconnected_Info },
+    { SM_EVENT_TERMINATE,    &St_Ws_Disconnected_Info },
     { SM_EVENT_DISCONNECTED, &St_Ws_Disconnected_Info }
 };
 
@@ -96,9 +97,9 @@ tStateInfo St_Ws_Disconnecting_Info =
 // St_Ws_Buffering State Description ----------------------------------------------------------------
 tStateGuard St_Ws_Buffering_NextStates[] = 
 {
-    { SM_EVENT_EOS, &St_Ws_Disconnected_Info },
+    { SM_EVENT_EOS,       &St_Ws_Disconnected_Info },
     { SM_EVENT_TERMINATE, &St_Ws_Disconnected_Info },
-    { SM_EVENT_STM, &St_Ws_Connecting_Info }
+    { SM_EVENT_STM,       &St_Ws_Connecting_Info }
 };
 
 tStateInfo St_Ws_Buffering_Info = 
@@ -115,11 +116,11 @@ tStateInfo St_Ws_Buffering_Info =
 tStateGuard St_Ws_Connecting_NextStates[] = 
 {
     { SM_EVENT_CONNECT_TIMEOUT, &St_Ws_Disconnected_Info },
-    { SM_EVENT_TERMINATE, &St_Ws_Disconnected_Info },
-    { SM_EVENT_XRSR_ERROR, &St_Ws_Disconnected_Info },
-    { SM_EVENT_TIMEOUT, &St_Ws_Connecting_Info },
-    { SM_EVENT_RETRY, &St_Ws_Connection_Retry_Info },
-    { SM_EVENT_CONNECTED, &St_Ws_Connected_Info }
+    { SM_EVENT_TERMINATE,       &St_Ws_Disconnected_Info },
+    { SM_EVENT_XRSR_ERROR,      &St_Ws_Disconnected_Info },
+    { SM_EVENT_TIMEOUT,         &St_Ws_Connecting_Info },
+    { SM_EVENT_RETRY,           &St_Ws_Connection_Retry_Info },
+    { SM_EVENT_CONNECTED,       &St_Ws_Connected_Info }
 };
 
 tStateInfo St_Ws_Connecting_Info = 
@@ -136,10 +137,10 @@ tStateInfo St_Ws_Connecting_Info =
 tStateGuard St_Ws_Connected_NextStates[] = 
 {
     { SM_EVENT_ESTABLISH_TIMEOUT, &St_Ws_Disconnecting_Info },
-    { SM_EVENT_TERMINATE, &St_Ws_Disconnecting_Info },
-    { SM_EVENT_WS_CLOSE, &St_Ws_Disconnected_Info },
-    { SM_EVENT_TIMEOUT, &St_Ws_Connected_Info },
-    { SM_EVENT_ESTABLISHED, &St_Ws_Streaming_Info }
+    { SM_EVENT_TERMINATE,         &St_Ws_Disconnecting_Info },
+    { SM_EVENT_WS_CLOSE,          &St_Ws_Disconnected_Info },
+    { SM_EVENT_TIMEOUT,           &St_Ws_Connected_Info },
+    { SM_EVENT_ESTABLISHED,       &St_Ws_Streaming_Info }
 };
 
 tStateInfo St_Ws_Connected_Info = 
@@ -157,11 +158,12 @@ tStateGuard St_Ws_Established_NextStates[] =
 {
     { SM_EVENT_APP_CLOSE, &St_Ws_Disconnecting_Info },
     { SM_EVENT_TERMINATE, &St_Ws_Disconnecting_Info },
-    { SM_EVENT_TIMEOUT, &St_Ws_Disconnecting_Info },
-    { SM_EVENT_MSG_RECV, &St_Ws_Established_Info },
-    { SM_EVENT_EOS,      &St_Ws_Established_Info },
-    { SM_EVENT_EOS_PIPE, &St_Ws_Established_Info },
-    { SM_EVENT_WS_CLOSE, &St_Ws_Disconnected_Info }
+    { SM_EVENT_TIMEOUT,   &St_Ws_Disconnecting_Info },
+    { SM_EVENT_MSG_RECV,  &St_Ws_Established_Info },
+    { SM_EVENT_EOS,       &St_Ws_Established_Info },
+    { SM_EVENT_EOS_PIPE,  &St_Ws_Established_Info },
+    { SM_EVENT_SOS,       &St_Ws_Streaming_Info },
+    { SM_EVENT_WS_CLOSE,  &St_Ws_Disconnected_Info }
 };
 
 tStateInfo St_Ws_Established_Info = 
@@ -177,14 +179,15 @@ tStateInfo St_Ws_Established_Info =
 // St_Ws_Streaming State Description ----------------------------------------------------------------
 tStateGuard St_Ws_Streaming_NextStates[] = 
 {
-    { SM_EVENT_MSG_RECV, &St_Ws_Streaming_Info },
-    { SM_EVENT_EOS,      &St_Ws_Streaming_Info },
-    { SM_EVENT_EOS_PIPE, &St_Ws_Established_Info },
-    { SM_EVENT_TERMINATE, &St_Ws_Disconnecting_Info },
-    { SM_EVENT_WS_ERROR, &St_Ws_Disconnecting_Info },
-    { SM_EVENT_WS_CLOSE, &St_Ws_Disconnected_Info },
-    { SM_EVENT_AUDIO_ERROR, &St_Ws_Established_Info },
-    { SM_EVENT_TEXT_SESSION_SUCCESS, &St_Ws_TextOnlySession_Info }
+    { SM_EVENT_MSG_RECV,             &St_Ws_Streaming_Info },
+    { SM_EVENT_EOS,                  &St_Ws_Streaming_Info },
+    { SM_EVENT_EOS_PIPE,             &St_Ws_Established_Info },
+    { SM_EVENT_TERMINATE,            &St_Ws_Disconnecting_Info },
+    { SM_EVENT_WS_ERROR,             &St_Ws_Disconnecting_Info },
+    { SM_EVENT_WS_CLOSE,             &St_Ws_Disconnected_Info },
+    { SM_EVENT_AUDIO_ERROR,          &St_Ws_Established_Info },
+    { SM_EVENT_TEXT_SESSION_SUCCESS, &St_Ws_TextOnlySession_Info },
+    { SM_EVENT_STM,                  &St_Ws_Streaming_Info }
 };
 
 tStateInfo St_Ws_Streaming_Info = 
@@ -200,10 +203,10 @@ tStateInfo St_Ws_Streaming_Info =
 // St_Ws_TextOnlySession State Description ----------------------------------------------------------------
 tStateGuard St_Ws_TextOnlySession_NextStates[] = 
 {
-    { SM_EVENT_EOS_PIPE, &St_Ws_Established_Info },
-    { SM_EVENT_TERMINATE, &St_Ws_Disconnecting_Info },
-    { SM_EVENT_WS_ERROR, &St_Ws_Disconnecting_Info },
-    { SM_EVENT_WS_CLOSE, &St_Ws_Disconnected_Info },
+    { SM_EVENT_EOS_PIPE,    &St_Ws_Established_Info },
+    { SM_EVENT_TERMINATE,   &St_Ws_Disconnecting_Info },
+    { SM_EVENT_WS_ERROR,    &St_Ws_Disconnecting_Info },
+    { SM_EVENT_WS_CLOSE,    &St_Ws_Disconnected_Info },
     { SM_EVENT_AUDIO_ERROR, &St_Ws_Established_Info }
 };
 
@@ -221,7 +224,7 @@ tStateInfo St_Ws_TextOnlySession_Info =
 tStateGuard St_Ws_Connection_Retry_NextStates[] = 
 {
     { SM_EVENT_TERMINATE, &St_Ws_Disconnected_Info },
-    { SM_EVENT_TIMEOUT, &St_Ws_Connecting_Info }
+    { SM_EVENT_TIMEOUT,   &St_Ws_Connecting_Info }
 };
 
 tStateInfo St_Ws_Connection_Retry_Info = 

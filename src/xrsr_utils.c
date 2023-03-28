@@ -81,6 +81,7 @@ const char *xrsr_queue_msg_type_str(xrsr_queue_msg_type_t type) {
       case XRSR_QUEUE_MSG_TYPE_SESSION_BEGIN:                           return("SESSION_BEGIN");
       case XRSR_QUEUE_MSG_TYPE_SESSION_CONFIG_IN:                       return("SESSION_CONFIG_IN");
       case XRSR_QUEUE_MSG_TYPE_SESSION_TERMINATE:                       return("SESSION_TERMINATE");
+      case XRSR_QUEUE_MSG_TYPE_SESSION_AUDIO_STREAM_START:              return("AUDIO_STREAM_START");
       case XRSR_QUEUE_MSG_TYPE_SESSION_CAPTURE_START:                   return("SESSION_CAPTURE_START");
       case XRSR_QUEUE_MSG_TYPE_SESSION_CAPTURE_STOP:                    return("SESSION_CAPTURE_STOP");
       case XRSR_QUEUE_MSG_TYPE_THREAD_POLL:                             return("THREAD_POLL");

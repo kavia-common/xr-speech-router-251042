@@ -461,7 +461,7 @@ void xrsr_xraudio_keyword_detect_stop(xrsr_xraudio_obj_t *obj) {
    obj->xraudio_state = XRSR_XRAUDIO_STATE_OPENED;
 }
 
-void xrsr_xraudio_keyword_detected(xrsr_xraudio_object_t object, xrsr_queue_msg_keyword_detected_t *msg, xrsr_src_t current_session_src) {
+void xrsr_xraudio_keyword_detected(xrsr_xraudio_object_t object, xrsr_queue_msg_keyword_detected_t *msg, xrsr_src_t current_session_src, bool requested_more_audio, bool *audio_stream_start) {
    xrsr_xraudio_obj_t *obj = (xrsr_xraudio_obj_t *)object;
    xrsr_src_t          src = XRSR_SRC_INVALID;
    
@@ -496,10 +496,18 @@ void xrsr_xraudio_keyword_detected(xrsr_xraudio_object_t object, xrsr_queue_msg_
    xrsr_xraudio_keyword_detect_stop(obj);
 
    if((uint32_t)current_session_src < XRSR_SRC_INVALID) {
-      XLOGD_WARN("Rejecting keyword detected from source <%s>, session in progress on source <%s>.  Restarting keyword detector...", xrsr_src_str(src), xrsr_src_str(current_session_src));
-      obj->session_rejected = true;
-      xrsr_xraudio_keyword_detect_restart(obj);
-      return;
+      if(src == current_session_src && requested_more_audio) { // TODO add in boolean indicating more audio was requested
+         XLOGD_WARN("Allowing keyword detected from source <%s>, sending more audio.", xrsr_src_str(src));
+         if(audio_stream_start != NULL) {
+            *audio_stream_start = true;
+         }
+         return;
+      } else {
+         XLOGD_WARN("Rejecting keyword detected from source <%s>, session in progress on source <%s>.  Restarting keyword detector...", xrsr_src_str(src), xrsr_src_str(current_session_src));
+         obj->session_rejected = true;
+         xrsr_xraudio_keyword_detect_restart(obj);
+         return;
+      }
    }
 
    xraudio_keyword_detector_result_t *detector_result = NULL;
@@ -567,7 +575,7 @@ void xrsr_xraudio_keyword_detect_error(xrsr_xraudio_object_t object, xraudio_dev
    }
 }
 
-bool xrsr_xraudio_stream_begin(xrsr_xraudio_object_t object, const char *stream_id, xraudio_devices_input_t source, bool user_initiated, xraudio_input_format_t *format_decoded, xraudio_dst_pipe_t dsts[], uint16_t stream_time_min, uint32_t keyword_begin, uint32_t keyword_duration, uint32_t frame_duration, bool low_latency, bool low_cpu_util) {
+bool xrsr_xraudio_stream_begin(xrsr_xraudio_object_t object, const char *stream_id, xraudio_devices_input_t source, bool user_initiated, xraudio_input_format_t *format_decoded, xraudio_dst_pipe_t dsts[], uint16_t stream_time_min, uint32_t keyword_begin, uint32_t keyword_duration, uint32_t frame_duration, bool low_latency, bool low_cpu_util, bool subsequent) {
    xrsr_xraudio_obj_t *obj = (xrsr_xraudio_obj_t *)object;
 
    if(!xrsr_xraudio_object_is_valid(obj)) {
@@ -637,7 +645,7 @@ bool xrsr_xraudio_stream_begin(xrsr_xraudio_object_t object, const char *stream_
       }
    }
 
-   result = xraudio_stream_to_pipe(obj->xraudio_obj, source, dsts, format_decoded, xrsr_xraudio_stream_event, (void *)obj);
+   result = xraudio_stream_to_pipe(obj->xraudio_obj, source, dsts, format_decoded, subsequent, xrsr_xraudio_stream_event, (void *)obj);
 
    if(result != XRAUDIO_RESULT_OK) {
       XLOGD_ERROR("xraudio_stream_to_pipe <%s>", xraudio_result_str(result));
