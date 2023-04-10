@@ -1643,7 +1643,7 @@ int xrsr_ws_ssl_ctx_certificate_cb(int preverify_ok, X509_STORE_CTX *ctx) {
 
 
       if(err == X509_V_ERR_CERT_HAS_EXPIRED && ws->session_config_in.ws.cert_expired_allow) {
-         XLOGD_WARN("expired certificate - allow connection.");
+         XLOGD_TELEMETRY("expired certificate - allow connection.");
 
          X509 *x509_cert = X509_STORE_CTX_get_current_cert(ctx);
          if(NULL != x509_cert) {
@@ -1703,7 +1703,7 @@ nopoll_bool xrsr_ws_ssl_post_check_cb(noPollCtx *ctx, noPollConn *conn, noPollPt
       // checks if the certificate Subject Alternative Name (SAN) or Subject CommonName (CN) matches the specified hostname
       int rc = X509_check_host(cert_server, conn->host_name, 0, 0, NULL);
       if(rc != 1) {
-         XLOGD_ERROR("host verify failed <%s> host name <%s>", (rc == 0) ? "FAILED MATCH" : "INTERNAL ERROR", conn->host_name); // Allow the connection to continue anyway.  This will show up in telemetry.
+         XLOGD_TELEMETRY("host verify failed <%s> host name <%s>", (rc == 0) ? "FAILED MATCH" : "INTERNAL ERROR", conn->host_name); // Allow the connection to continue anyway.  This will show up in telemetry.
          X509_print_fp(XLOGD_OUTPUT, cert_server);
          X509_free(cert_server);
          return(nopoll_false);
@@ -1745,10 +1745,10 @@ bool xrsr_ws_ocsp_verify(SSL *ssl, bool allow_expired, bool allow_revoked) {
    }
 
    if(!stapled_response_valid) {
-      XLOGD_INFO("stapled response not valid"); // Track this in telemetry to ensure the server's are stapling the responses.
+      XLOGD_TELEMETRY("stapled response not valid"); // Track this in telemetry to ensure the server's are stapling the responses.
 
       if(!xrsr_ws_ocsp_server_query(ssl, &ocsp_response)) {
-         XLOGD_ERROR("server response not received");
+         XLOGD_TELEMETRY("server response not received");
          return(false);
       }
    }
@@ -1844,7 +1844,7 @@ bool xrsr_ws_ocsp_response_check(SSL *ssl, OCSP_RESPONSE *ocsp_response, bool al
       long sec    = 300;
       long maxsec = -1;
       if(1 != OCSP_check_validity(thisupd, nextupd, sec, maxsec)) {
-         XLOGD_ERROR("response has expired - %s connection", allow_expired ? "allow" : "deny");
+         XLOGD_TELEMETRY("response has expired - %s connection", allow_expired ? "allow" : "deny");
          if(!allow_expired) {
             break;
          }
@@ -1852,7 +1852,7 @@ bool xrsr_ws_ocsp_response_check(SSL *ssl, OCSP_RESPONSE *ocsp_response, bool al
 
       if(status != V_OCSP_CERTSTATUS_GOOD) {
          if(status == V_OCSP_CERTSTATUS_REVOKED) {
-            XLOGD_ERROR("revoked cert - reason <%s> %s connection", OCSP_crl_reason_str(reason), allow_revoked ? "allow" : "deny"); // Allow the connection to continue anyway.  This will show up in telemetry.
+            XLOGD_TELEMETRY("revoked cert - reason <%s> %s connection", OCSP_crl_reason_str(reason), allow_revoked ? "allow" : "deny"); // Allow the connection to continue anyway.  This will show up in telemetry.
             if(!allow_revoked) {
                break;
             }

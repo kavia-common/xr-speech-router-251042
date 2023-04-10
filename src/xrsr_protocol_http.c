@@ -20,7 +20,6 @@
 */
 #include "xrsr_private.h"
 #include "xrsr_protocol_http_sm.h"
-
 #define XRSR_HTTP_CURL_FD_MAX (5)
 #define XRSR_HTTP_MSG_TIMEOUT         (10000) // in milliseconds
 
@@ -150,8 +149,10 @@ int _xrsr_http_debug_function(CURL *handle, curl_infotype type, char *data, size
     }
     switch(type) {
         case CURLINFO_TEXT: {
-            if(http->debug || (http->log_filter_enabled && xrsr_http_log_filter_handler_get(data, size))) {
-               XLOGD_NO_LF(XLOG_LEVEL_INFO, "%.*s", (int)size, data);
+            if(xrsr_http_log_filter_handler_get(data, size) && (http->debug || http->log_filter_enabled )) {
+                XLOGD_TELEMETRY("%.*s", (int)size, data);
+            } else if (http->debug) {
+                XLOGD_NO_LF(XLOG_LEVEL_INFO, "%.*s", (int)size, data);
             }
             break;
         }
@@ -519,7 +520,7 @@ bool xrsr_http_connect(xrsr_state_http_t *http, xrsr_url_parts_t *url_parts, xrs
 }
 
 void xrsr_http_timeout_response(void *data) {
-    XLOGD_WARN("server response timeout");
+    XLOGD_TELEMETRY("server response timeout");
     xrsr_state_http_t *http = (xrsr_state_http_t *)data;
     xrsr_http_event(http, SM_EVENT_TIMEOUT, false);
 }
