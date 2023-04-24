@@ -2143,6 +2143,8 @@ void xrsr_msg_session_config_in(const xrsr_thread_params_t *params, xrsr_thread_
                session_config_in_http->host_verify        = config_in->host_verify;
                session_config_in_http->ocsp_verify        = config_in->ocsp_verify;
 
+               http->audio_src = config_in->src;
+
                XLOGD_DEBUG("HTTP config sat token <%p> user agent <%p> keyword begin <%u> duration <%u> client cert <%s>", session_config_in_http->sat_token, session_config_in_http->user_agent, session_config_in_http->keyword_begin, session_config_in_http->keyword_duration, xrsr_cert_type_str(session_config_in_http->client_cert.type));
                uint32_t i = 0;
                const char **query_strs = session_config_in_http->query_strs;
@@ -2216,6 +2218,8 @@ void xrsr_msg_session_config_in(const xrsr_thread_params_t *params, xrsr_thread_
 
                dst->keyword_begin    = config_in->keyword_begin;
                dst->keyword_duration = config_in->keyword_duration;
+
+               ws->audio_src = config_in->src;
 
                XLOGD_DEBUG("WS config sat token <%p> keyword begin <%u> duration <%u>", session_config_in_ws->sat_token, session_config_in_ws->keyword_begin, session_config_in_ws->keyword_duration);
 
