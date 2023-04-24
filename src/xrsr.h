@@ -50,15 +50,16 @@
 
 #define XRSR_VERSION_QTY_MAX (2 + RDKX_TIMER_VERSION_QTY + XRAUDIO_VERSION_QTY_MAX) ///< The quantity of version information structures.
 
-#define XRSR_SAT_TOKEN_LEN_MAX            (5120)  ///< Maximum length of the NULL-terminated SAT token string.
-#define XRSR_USER_AGENT_LEN_MAX           (256)   ///< Maximum length of the NULL-terminated user agent string.
-#define XRSR_SESSION_IP_LEN_MAX           (48)    ///< Maximum length of the NULL-terminated IP address string.
+#define XRSR_SAT_TOKEN_LEN_MAX             (5120)  ///< Maximum length of the NULL-terminated SAT token string.
+#define XRSR_USER_AGENT_LEN_MAX            (256)   ///< Maximum length of the NULL-terminated user agent string.
+#define XRSR_SESSION_IP_LEN_MAX            (48)    ///< Maximum length of the NULL-terminated IP address string.
 
-#define XRSR_DST_QTY_MAX                  (1)     ///< Maximum quantity of destinations for a source
+#define XRSR_DST_QTY_MAX                   (1)     ///< Maximum quantity of destinations for a source
 
-#define XRSR_SESSION_BY_TEXT_MAX_LENGTH   (128)   ///< Maximum text string length for text-only sessions
+#define XRSR_SESSION_BY_TEXT_MAX_LENGTH    (128)   ///< Maximum text string length for text-only sessions
+#define XRSR_SESSION_AUDIO_FILE_MAX_LENGTH (256)   ///< Maximum string length for audio file name
 
-#define XRSR_QUERY_STRING_QTY_MAX         (24)    ///< Maximum quantity of query strings supported
+#define XRSR_QUERY_STRING_QTY_MAX          (24)    ///< Maximum quantity of query strings supported
 
 /// @}
 
@@ -618,7 +619,7 @@ bool xrsr_route(const xrsr_route_t routes[]);
 /// @param[in] format Audio output format for the session
 /// @param[in] transcription_in transcription input for a text-only session (no audio data streamed)
 /// @return The function returns true if successful or false otherwise.
-bool xrsr_session_request(xrsr_src_t src, xrsr_audio_format_t format, const char *transcription_in, bool low_latency, bool low_cpu_util);
+bool xrsr_session_request(xrsr_src_t src, xrsr_audio_format_t format, const char *transcription_in, const char *audio_file_in, bool low_latency, bool low_cpu_util);
 
 /// @brief Sets keyword info for a speech router session
 /// @details Provides the keyword begin point and duration.

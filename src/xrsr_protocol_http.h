@@ -51,6 +51,7 @@ typedef struct {
    const char *                 user_agent;
    char                         transcription_in[XRSR_SESSION_BY_TEXT_MAX_LENGTH];
    char                        *transcription_ptr;
+   char                         audio_file_in[XRSR_SESSION_AUDIO_FILE_MAX_LENGTH];
 
    /* HTTP Library Specific attributes */
    CURL                        *easy_handle;
@@ -64,6 +65,7 @@ typedef struct {
    xrsr_session_stats_t         session_stats;
 
    bool                         is_session_by_text;
+   bool                         is_session_by_file;
 
    /* State Machine */
    tSmInstance                  state_machine;
@@ -71,7 +73,7 @@ typedef struct {
    bool                         detect_resume;
 } xrsr_state_http_t;
 
-void xrsr_protocol_handler_http(xrsr_src_t src, bool retry, bool user_initiated, xraudio_input_format_t xraudio_format, xraudio_keyword_detector_result_t *detector_result, const char* transcription_in, bool low_latency, bool low_cpu_util);
+void xrsr_protocol_handler_http(xrsr_src_t src, bool retry, bool user_initiated, xraudio_input_format_t xraudio_format, xraudio_keyword_detector_result_t *detector_result, const char* transcription_in, const char* audio_file_in, bool low_latency, bool low_cpu_util);
 bool xrsr_http_init(xrsr_state_http_t *http, bool debug);
 void xrsr_http_term(xrsr_state_http_t *http, bool closing);
 void xrsr_http_terminate(xrsr_state_http_t *http);

@@ -123,6 +123,7 @@ typedef struct {
    xrsr_src_t                    src;
    xraudio_devices_input_t       xraudio_device_input;
    int                           pipe_fds_rd[XRSR_DST_QTY_MAX]; // cache the read side of the pipes since the stream requests
+   int                           pipe_size[XRSR_DST_QTY_MAX];
    bool                          requested_more_audio;
    uint16_t                      stream_id;
 } xrsr_session_t;
@@ -1428,8 +1429,8 @@ void xrsr_msg_route_update(const xrsr_thread_params_t *params, xrsr_thread_state
    }
 }
 
-bool xrsr_session_request(xrsr_src_t src, xrsr_audio_format_t format, const char* transcription_in, bool low_latency, bool low_cpu_util) {
-   if(transcription_in == NULL && src != XRSR_SRC_MICROPHONE && src != XRSR_SRC_MICROPHONE_TAP) {
+bool xrsr_session_request(xrsr_src_t src, xrsr_audio_format_t format, const char* transcription_in, const char *audio_file_in, bool low_latency, bool low_cpu_util) {
+   if(transcription_in == NULL && audio_file_in == NULL && src != XRSR_SRC_MICROPHONE && src != XRSR_SRC_MICROPHONE_TAP) {
       XLOGD_INFO("unsupported source <%s>", xrsr_src_str(src));
       return(false);
    }
@@ -1440,7 +1441,7 @@ bool xrsr_session_request(xrsr_src_t src, xrsr_audio_format_t format, const char
    xraudio_format.sample_size = (format == XRSR_AUDIO_FORMAT_PCM_RAW || format == XRSR_AUDIO_FORMAT_PCM_32_BIT || format == XRSR_AUDIO_FORMAT_PCM_32_BIT_MULTI) ? XRAUDIO_INPUT_MAX_SAMPLE_SIZE : XRAUDIO_INPUT_DEFAULT_SAMPLE_SIZE;
    xraudio_format.channel_qty = (format == XRSR_AUDIO_FORMAT_PCM_RAW || format == XRSR_AUDIO_FORMAT_PCM_32_BIT_MULTI) ? XRAUDIO_INPUT_MAX_CHANNEL_QTY : XRAUDIO_INPUT_DEFAULT_CHANNEL_QTY;
 
-   return(xrsr_xraudio_session_request(g_xrsr.xrsr_xraudio_object, src, xraudio_format, transcription_in, low_latency, low_cpu_util));
+   return(xrsr_xraudio_session_request(g_xrsr.xrsr_xraudio_object, src, xraudio_format, transcription_in, audio_file_in, low_latency, low_cpu_util));
 }
 
 bool xrsr_session_keyword_info_set(xrsr_src_t src, uint32_t keyword_begin, uint32_t keyword_duration) {
@@ -1866,6 +1867,7 @@ void xrsr_msg_session_begin(const xrsr_thread_params_t *params, xrsr_thread_stat
    }
 
    const char *transcription_in = (begin->transcription_in[0] == '\0') ? NULL : begin->transcription_in;
+   const char *audio_file_in    = (begin->audio_file_in[0]    == '\0') ? NULL : begin->audio_file_in;
 
    bool create_stream = true;
    for(uint32_t dst_index = 0; dst_index < XRSR_DST_QTY_MAX; dst_index++) {
@@ -1885,6 +1887,7 @@ void xrsr_msg_session_begin(const xrsr_thread_params_t *params, xrsr_thread_stat
          case XRSR_PROTOCOL_HTTPS: {
             xrsr_state_http_t *http = &dst->conn_state.http;
             http->is_session_by_text = (transcription_in != NULL);
+            http->is_session_by_file = (audio_file_in    != NULL);
             if(!xrsr_http_is_disconnected(http)) {
                XLOGD_ERROR("invalid state");
                break;
@@ -1920,6 +1923,12 @@ void xrsr_msg_session_begin(const xrsr_thread_params_t *params, xrsr_thread_stat
                http->transcription_ptr = &http->transcription_in[0];
             }
 
+            if(http->is_session_by_file) {
+               errno_t safec_rc = -1;
+               safec_rc = strncpy_s(http->audio_file_in, sizeof(http->audio_file_in), audio_file_in, sizeof(http->audio_file_in) - 1);
+               ERR_CHK(safec_rc);
+               http->audio_file_in[sizeof(http->audio_file_in) - 1] = '\0';
+            }
 
             // Call session begin handler
             if(!begin->retry && http->handlers.session_begin != NULL) {
@@ -1930,7 +1939,7 @@ void xrsr_msg_session_begin(const xrsr_thread_params_t *params, xrsr_thread_stat
             // Defer until the application sets the session config via the callback.  This must be done asynchronously to avoid deadlock situations.
 
             if(begin->retry) { // connect again for retries
-               bool deferred = ((dst->stream_time_min > 0) && (transcription_in == NULL)) ? true : false;
+               bool deferred = ((dst->stream_time_min > 0) && !http->is_session_by_text && !http->is_session_by_file) ? true : false;
 
                if(!xrsr_http_connect(http, &dst->url_parts, session->src, http->xraudio_format, state->timer_obj, deferred, http->session_config_in.http.query_strs, transcription_in)) {
                   XLOGD_ERROR("http connect failed");
@@ -1944,6 +1953,7 @@ void xrsr_msg_session_begin(const xrsr_thread_params_t *params, xrsr_thread_stat
          case XRSR_PROTOCOL_WSS: {
             xrsr_state_ws_t *ws = &dst->conn_state.ws;
             ws->is_session_by_text = (transcription_in != NULL);
+            ws->is_session_by_file = (audio_file_in    != NULL);
             if(xrsr_ws_is_disconnected(ws)) {
                xrsr_session_config_out_t *session_config = &ws->session_config_out;
 
@@ -1967,6 +1977,13 @@ void xrsr_msg_session_begin(const xrsr_thread_params_t *params, xrsr_thread_stat
                ws->low_latency    = begin->low_latency;
                ws->low_cpu_util   = begin->low_cpu_util;
 
+               if(ws->is_session_by_file) {
+                  errno_t safec_rc = -1;
+                  safec_rc = strncpy_s(ws->audio_file_in, sizeof(ws->audio_file_in), audio_file_in, sizeof(ws->audio_file_in) - 1);
+                  ERR_CHK(safec_rc);
+                  ws->audio_file_in[sizeof(ws->audio_file_in) - 1] = '\0';
+               }
+
                if(!begin->retry && ws->handlers.session_begin != NULL) { // Call session begin handler
                   ws->session_config_in.ws.query_strs[0] = NULL;
 
@@ -1976,7 +1993,7 @@ void xrsr_msg_session_begin(const xrsr_thread_params_t *params, xrsr_thread_stat
                // Defer audio stream and connect until the application sets the session config via the callback.  This must be done asynchronously to avoid deadlock situations.
 
                if(begin->retry) { // connect again for retries
-                  bool deferred = ((dst->stream_time_min == 0) || transcription_in != NULL) ? false : !ws->stream_time_min_rxd;
+                  bool deferred = ((dst->stream_time_min == 0) || ws->is_session_by_text || ws->is_session_by_file) ? false : !ws->stream_time_min_rxd;
 
                   if(!xrsr_ws_connect(ws, &dst->url_parts, session->src, ws->xraudio_format, begin->user_initiated, begin->retry, deferred, ws->session_config_in.ws.query_strs)) {
                      XLOGD_ERROR("ws connect");
@@ -2021,7 +2038,7 @@ void xrsr_msg_session_begin(const xrsr_thread_params_t *params, xrsr_thread_stat
                session_config->user_initiated = begin->user_initiated;
 
                int pipe_fd_read = -1;
-               if(!xrsr_speech_stream_begin(sdt->uuid, session->src, sdt->dst_index, begin->xraudio_format, begin->user_initiated, begin->low_latency, begin->low_cpu_util, create_stream, false, &pipe_fd_read)) {
+               if(!xrsr_speech_stream_begin(sdt->uuid, session->src, sdt->dst_index, begin->xraudio_format, begin->user_initiated, begin->low_latency, begin->low_cpu_util, create_stream, false, audio_file_in, &pipe_fd_read)) {
                   XLOGD_ERROR("xrsr_speech_stream_begin failed");
                   // perform clean up of the session
                   xrsr_sdt_speech_session_end(sdt, XRSR_SESSION_END_REASON_ERROR_AUDIO_BEGIN);
@@ -2038,7 +2055,7 @@ void xrsr_msg_session_begin(const xrsr_thread_params_t *params, xrsr_thread_stat
                }
             } else if(xrsr_sdt_is_established(sdt)) {
                XLOGD_INFO("sdt session continue");
-               if(!xrsr_sdt_audio_stream(sdt, session->src)) {
+               if(!xrsr_sdt_audio_stream(sdt, session->src, audio_file_in)) {
                   XLOGD_ERROR("sdt audio stream");
                }
             } else {
@@ -2213,10 +2230,11 @@ void xrsr_msg_session_config_in(const xrsr_thread_params_t *params, xrsr_thread_
                   (*http->handlers.session_config)(http->handlers.data, http->uuid, &http->session_config_in);
                }
 
-               bool deferred = ((dst->stream_time_min > 0) && !http->is_session_by_text) ? true : false;
+               bool deferred = ((dst->stream_time_min > 0) && !http->is_session_by_text && !http->is_session_by_file) ? true : false;
 
                int pipe_fd_read = -1;
-               if(!xrsr_speech_stream_begin(http->uuid, session->src, dst_index, http->xraudio_format, http->session_config_out.user_initiated, http->low_latency, http->low_cpu_util, create_stream, false, &pipe_fd_read)) {
+               const char *audio_file_in = (http->is_session_by_file) ? http->audio_file_in : NULL;
+               if(!xrsr_speech_stream_begin(http->uuid, session->src, dst_index, http->xraudio_format, http->session_config_out.user_initiated, http->low_latency, http->low_cpu_util, create_stream, false, audio_file_in, &pipe_fd_read)) {
                   XLOGD_ERROR("xrsr_speech_stream_begin failed");
                } else if(!xrsr_http_connect(http, &dst->url_parts, session->src, http->xraudio_format, state->timer_obj, deferred, session_config_in_http->query_strs, http->transcription_ptr)) {
                   XLOGD_ERROR("http connect failed");
@@ -2293,7 +2311,8 @@ void xrsr_msg_session_config_in(const xrsr_thread_params_t *params, xrsr_thread_
 
                // start streaming audio to the pipe
                int pipe_fd_read = -1;
-               if(!xrsr_speech_stream_begin(ws->uuid, session->src, ws->dst_index, ws->xraudio_format, ws->session_config_out.user_initiated, ws->low_latency, ws->low_cpu_util, create_stream, false, &pipe_fd_read)) {
+               const char *audio_file_in = (ws->is_session_by_file) ? ws->audio_file_in : NULL;
+               if(!xrsr_speech_stream_begin(ws->uuid, session->src, ws->dst_index, ws->xraudio_format, ws->session_config_out.user_initiated, ws->low_latency, ws->low_cpu_util, create_stream, false, audio_file_in, &pipe_fd_read)) {
                   XLOGD_ERROR("xrsr_speech_stream_begin failed");
                   // perform clean up of the session
                   xrsr_ws_speech_session_end(ws, XRSR_SESSION_END_REASON_ERROR_AUDIO_BEGIN);
@@ -2303,7 +2322,7 @@ void xrsr_msg_session_config_in(const xrsr_thread_params_t *params, xrsr_thread_
                   ws->audio_pipe_fd_read = pipe_fd_read;
                }
 
-               bool deferred = ((dst->stream_time_min == 0) || ws->is_session_by_text) ? false : !ws->stream_time_min_rxd;
+               bool deferred = ((dst->stream_time_min == 0) || ws->is_session_by_text || ws->is_session_by_file) ? false : !ws->stream_time_min_rxd;
 
                if(!xrsr_ws_connect(ws, &dst->url_parts, session->src, ws->xraudio_format, ws->session_config_out.user_initiated, false, deferred, ws->session_config_in.ws.query_strs)) {
                   XLOGD_ERROR("ws connect");
@@ -2689,7 +2708,7 @@ void xrsr_send_stream_data(xrsr_src_t src, uint8_t *buffer, uint32_t size)
    }
 }
 
-void xrsr_session_begin(xrsr_src_t src, bool user_initiated, xraudio_input_format_t xraudio_format, xraudio_keyword_detector_result_t *detector_result, const char *transcription_in, bool low_latency, bool low_cpu_util) {
+void xrsr_session_begin(xrsr_src_t src, bool user_initiated, xraudio_input_format_t xraudio_format, xraudio_keyword_detector_result_t *detector_result, const char *transcription_in, const char *audio_file_in, bool low_latency, bool low_cpu_util) {
    if((uint32_t)src >= (uint32_t)XRSR_SRC_INVALID) {
       XLOGD_ERROR("invalid source <%s>", xrsr_src_str(src));
       return;
@@ -2703,7 +2722,7 @@ void xrsr_session_begin(xrsr_src_t src, bool user_initiated, xraudio_input_forma
          XLOGD_ERROR("no handler for source <%s> dst index <%u>", xrsr_src_str(src), dst_index);
          return;
       }
-      (*dst->handler)(src, false, user_initiated, xraudio_format, detector_result, transcription_in, low_latency, low_cpu_util);
+      (*dst->handler)(src, false, user_initiated, xraudio_format, detector_result, transcription_in, audio_file_in, low_latency, low_cpu_util);
    }
 }
 
@@ -2765,7 +2784,7 @@ xrsr_result_t xrsr_conn_send(void *param, const uint8_t *buffer, uint32_t length
    return(ret == 1) ? XRSR_RESULT_SUCCESS : XRSR_RESULT_ERROR;
 }
 
-bool xrsr_speech_stream_begin(const uuid_t uuid, xrsr_src_t src, uint32_t dst_index, xraudio_input_format_t native_format, bool user_initiated, bool low_latency, bool low_cpu_util, bool create_stream, bool subsequent, int *pipe_fd_read) {
+bool xrsr_speech_stream_begin(const uuid_t uuid, xrsr_src_t src, uint32_t dst_index, xraudio_input_format_t native_format, bool user_initiated, bool low_latency, bool low_cpu_util, bool create_stream, bool subsequent, const char *audio_file_in, int *pipe_fd_read) {
    xrsr_session_t *session = &g_xrsr.sessions[xrsr_source_to_group(src)];
 
    if(create_stream) { // New audio stream setup (create pipe, set initial state)
@@ -2779,11 +2798,12 @@ bool xrsr_speech_stream_begin(const uuid_t uuid, xrsr_src_t src, uint32_t dst_in
          xrsr_dst_int_t *dst = &g_xrsr.routes[src].dsts[index];
 
          if(dst->handler == NULL) {
+            session->pipe_size[index]   = -1;
             session->pipe_fds_rd[index] = -1;
-            dsts[index].pipe          = -1;
-            dsts[index].from          = XRAUDIO_INPUT_RECORD_FROM_INVALID;
-            dsts[index].offset        = 0;
-            dsts[index].until         = XRAUDIO_INPUT_RECORD_UNTIL_INVALID;
+            dsts[index].pipe            = -1;
+            dsts[index].from            = XRAUDIO_INPUT_RECORD_FROM_INVALID;
+            dsts[index].offset          = 0;
+            dsts[index].until           = XRAUDIO_INPUT_RECORD_UNTIL_INVALID;
             break;
          }
 
@@ -2808,6 +2828,7 @@ bool xrsr_speech_stream_begin(const uuid_t uuid, xrsr_src_t src, uint32_t dst_in
             XLOGD_INFO("src <%s> dst index <%u> pipe size %u ms (%u KB)", xrsr_src_str(src), index, duration, rc / 1024);
          }
 
+         session->pipe_size[index]   = rc;
          session->pipe_fds_rd[index] = pipe_fds[0];
          dsts[index].pipe            = pipe_fds[1];
          if(subsequent) { // use parameter for subsequent streams
@@ -2834,57 +2855,154 @@ bool xrsr_speech_stream_begin(const uuid_t uuid, xrsr_src_t src, uint32_t dst_in
          }
       }
 
-      xrsr_dst_int_t *dst = &g_xrsr.routes[src].dsts[dst_index];
+      bool stream_begin_failure = false;
+      if(audio_file_in == NULL) {
+         xrsr_dst_int_t *dst = &g_xrsr.routes[src].dsts[dst_index];
 
-      xraudio_input_format_t xraudio_format = native_format;
+         xraudio_input_format_t xraudio_format = native_format;
 
-      switch(xrsr_audio_format_get(dst->formats, xraudio_format)) {
-         case XRSR_AUDIO_FORMAT_PCM:              { xraudio_format.encoding = XRAUDIO_ENCODING_PCM;     xraudio_format.sample_size = XRAUDIO_INPUT_DEFAULT_SAMPLE_SIZE; xraudio_format.channel_qty = XRAUDIO_INPUT_DEFAULT_CHANNEL_QTY; break; }
-         case XRSR_AUDIO_FORMAT_PCM_32_BIT:       { xraudio_format.encoding = XRAUDIO_ENCODING_PCM;     xraudio_format.sample_size = XRAUDIO_INPUT_MAX_SAMPLE_SIZE;     xraudio_format.channel_qty = XRAUDIO_INPUT_DEFAULT_CHANNEL_QTY; break; }
-         case XRSR_AUDIO_FORMAT_PCM_32_BIT_MULTI: { xraudio_format.encoding = XRAUDIO_ENCODING_PCM;     xraudio_format.sample_size = XRAUDIO_INPUT_MAX_SAMPLE_SIZE;     xraudio_format.channel_qty = XRAUDIO_INPUT_MAX_CHANNEL_QTY;     break; }
-         case XRSR_AUDIO_FORMAT_PCM_RAW:          { xraudio_format.encoding = XRAUDIO_ENCODING_PCM_RAW; xraudio_format.sample_size = XRAUDIO_INPUT_MAX_SAMPLE_SIZE;     xraudio_format.channel_qty = XRAUDIO_INPUT_MAX_CHANNEL_QTY;     break; }
-         // This forwards all ADPCM / OPUS as it's native format. If we need to change this, then xrsr_audio_format_t will need to support the different versions.
-         case XRSR_AUDIO_FORMAT_ADPCM:            { if(xraudio_format.encoding != XRAUDIO_ENCODING_ADPCM_XVP && xraudio_format.encoding != XRAUDIO_ENCODING_ADPCM_SKY) xraudio_format.encoding = XRAUDIO_ENCODING_ADPCM; break; }
-         case XRSR_AUDIO_FORMAT_OPUS:             { if(xraudio_format.encoding != XRAUDIO_ENCODING_OPUS_XVP)  xraudio_format.encoding = XRAUDIO_ENCODING_OPUS;  break; }
-         default: {
-            xraudio_format.encoding = XRAUDIO_ENCODING_INVALID;
-            break;
+         switch(xrsr_audio_format_get(dst->formats, xraudio_format)) {
+            case XRSR_AUDIO_FORMAT_PCM:              { xraudio_format.encoding = XRAUDIO_ENCODING_PCM;     xraudio_format.sample_size = XRAUDIO_INPUT_DEFAULT_SAMPLE_SIZE; xraudio_format.channel_qty = XRAUDIO_INPUT_DEFAULT_CHANNEL_QTY; break; }
+            case XRSR_AUDIO_FORMAT_PCM_32_BIT:       { xraudio_format.encoding = XRAUDIO_ENCODING_PCM;     xraudio_format.sample_size = XRAUDIO_INPUT_MAX_SAMPLE_SIZE;     xraudio_format.channel_qty = XRAUDIO_INPUT_DEFAULT_CHANNEL_QTY; break; }
+            case XRSR_AUDIO_FORMAT_PCM_32_BIT_MULTI: { xraudio_format.encoding = XRAUDIO_ENCODING_PCM;     xraudio_format.sample_size = XRAUDIO_INPUT_MAX_SAMPLE_SIZE;     xraudio_format.channel_qty = XRAUDIO_INPUT_MAX_CHANNEL_QTY;     break; }
+            case XRSR_AUDIO_FORMAT_PCM_RAW:          { xraudio_format.encoding = XRAUDIO_ENCODING_PCM_RAW; xraudio_format.sample_size = XRAUDIO_INPUT_MAX_SAMPLE_SIZE;     xraudio_format.channel_qty = XRAUDIO_INPUT_MAX_CHANNEL_QTY;     break; }
+            // This forwards all ADPCM / OPUS as it's native format. If we need to change this, then xrsr_audio_format_t will need to support the different versions.
+            case XRSR_AUDIO_FORMAT_ADPCM:            { if(xraudio_format.encoding != XRAUDIO_ENCODING_ADPCM_XVP && xraudio_format.encoding != XRAUDIO_ENCODING_ADPCM_SKY) xraudio_format.encoding = XRAUDIO_ENCODING_ADPCM; break; }
+            case XRSR_AUDIO_FORMAT_OPUS:             { if(xraudio_format.encoding != XRAUDIO_ENCODING_OPUS_XVP)  xraudio_format.encoding = XRAUDIO_ENCODING_OPUS;  break; }
+            default: {
+               xraudio_format.encoding = XRAUDIO_ENCODING_INVALID;
+               break;
+            }
          }
-      }
 
-      char stream_id[40] = {'\0'};
-      uuid_unparse_lower(uuid, stream_id);
+         char stream_id[40] = {'\0'};
+         uuid_unparse_lower(uuid, stream_id);
   
-      // append stream id
-      stream_id[36] = '_';
-      if(session->stream_id < 10) {
-         stream_id[37] = '0';
-         stream_id[38] = '0' + session->stream_id;
-      } else if(session->stream_id < 100) {
-         stream_id[37] = '0' + session->stream_id / 10;
-         stream_id[38] = '0' + session->stream_id % 10;
-      } else {
-         stream_id[37] = 'X';
-         stream_id[38] = 'X';
-      }
-      stream_id[39] = '\0';
-
-      uint32_t frame_duration;
-      if (XRAUDIO_DEVICE_INPUT_EXTERNAL_GET(session->xraudio_device_input)) {
-         if (native_format.encoding == XRAUDIO_ENCODING_ADPCM_SKY) {
-            frame_duration = 1000 * 1000 * XRAUDIO_INPUT_ADPCM_SKY_FRAME_SAMPLE_QTY / xraudio_format.sample_rate;
+         // append stream id
+         stream_id[36] = '_';
+         if(session->stream_id < 10) {
+            stream_id[37] = '0';
+            stream_id[38] = '0' + session->stream_id;
+         } else if(session->stream_id < 100) {
+            stream_id[37] = '0' + session->stream_id / 10;
+            stream_id[38] = '0' + session->stream_id % 10;
          } else {
-            frame_duration = 1000 * 1000 * XRAUDIO_INPUT_ADPCM_XVP_FRAME_SAMPLE_QTY / xraudio_format.sample_rate;
+            stream_id[37] = 'X';
+            stream_id[38] = 'X';
+         }
+         stream_id[39] = '\0';
+
+         uint32_t frame_duration;
+         if (XRAUDIO_DEVICE_INPUT_EXTERNAL_GET(session->xraudio_device_input)) {
+            if (native_format.encoding == XRAUDIO_ENCODING_ADPCM_SKY) {
+               frame_duration = 1000 * 1000 * XRAUDIO_INPUT_ADPCM_SKY_FRAME_SAMPLE_QTY / xraudio_format.sample_rate;
+            } else {
+               frame_duration = 1000 * 1000 * XRAUDIO_INPUT_ADPCM_XVP_FRAME_SAMPLE_QTY / xraudio_format.sample_rate;
+            }
+         } else {
+            frame_duration = XRAUDIO_INPUT_FRAME_PERIOD * 1000;
+         }
+
+         uint32_t keyword_begin    = (user_initiated || subsequent) ? 0 : dst->keyword_begin;
+         uint32_t keyword_duration = (user_initiated || subsequent) ? 0 : dst->keyword_duration;
+
+         // Make a single call to start streaming to all destinations
+         if(!xrsr_xraudio_stream_begin(g_xrsr.xrsr_xraudio_object, stream_id, session->xraudio_device_input, user_initiated, &xraudio_format, dsts, dst->stream_time_min, keyword_begin, keyword_duration, frame_duration, low_latency, low_cpu_util, subsequent)) {
+            XLOGD_ERROR("xrsr_xraudio_stream_begin failed");
+            stream_begin_failure = true;
          }
       } else {
-         frame_duration = XRAUDIO_INPUT_FRAME_PERIOD * 1000;
+         // open the audio input file
+         errno = 0;
+         int fd = open(audio_file_in, O_RDONLY);
+         if(fd < 0) {
+            int errsv = errno;
+            XLOGD_ERROR("Unable to open file <%s> <%s>", audio_file_in, strerror(errsv));
+            stream_begin_failure = true;
+         } else {
+            // verify the audio format
+            uint32_t data_length = 0;
+            xraudio_output_format_t format;
+            int32_t offset =  xraudio_container_header_parse_wave(fd, NULL, 0, &format, &data_length);
+            if(offset < 0) {
+               XLOGD_ERROR("failed to parse wave header <%s>", audio_file_in);
+               stream_begin_failure = true;
+            } else if(format.channel_qty != 1 || format.sample_rate != 16000 || format.sample_size != 2 || format.encoding != XRAUDIO_ENCODING_PCM) {
+               XLOGD_ERROR("unsupported wave file format - channel qty <%u> sample rate <%d> sample size <%u> encoding <%d>", format.channel_qty, format.sample_rate, format.sample_size, format.encoding);
+               stream_begin_failure = true;
+            } else if(data_length == 0) {
+               XLOGD_ERROR("zero length audio data <%s>", audio_file_in);
+               stream_begin_failure = true;
+            } else if(lseek(fd, offset, SEEK_SET) != offset) {
+               XLOGD_ERROR("unable to seek wave file <%s> offset <%d>", audio_file_in, offset);
+               stream_begin_failure = true;
+            } else {
+               // Ensure that the pipes are large enough to hold the entire audio data
+               for(uint32_t index = 0; index < XRSR_DST_QTY_MAX; index++) {
+                  xrsr_dst_int_t *dst = &g_xrsr.routes[src].dsts[index];
+                  if(dst->handler == NULL) {
+                     continue;
+                  }
+                  if(data_length > session->pipe_size[index]) {
+                     XLOGD_ERROR("audio file data larger than pipe capacity <%d> <%d>", data_length, session->pipe_size[index]);
+                     stream_begin_failure = true;
+                     break;
+                  }
+               }
+
+               if(!stream_begin_failure) { // Read the audio file in chunks and write to the pipe
+                  while(data_length) {
+                     uint8_t buffer[4096];
+
+                     size_t chunk_size = (data_length >= sizeof(buffer)) ? sizeof(buffer) : data_length;
+
+                     errno = 0;
+                     int rc = read(fd, buffer, chunk_size);
+                     if(rc != chunk_size) {
+                        int errsv = errno;
+                        XLOGD_ERROR("failed to read wave data <%s> exp <%u> rxd <%d> <%s>", audio_file_in, chunk_size, rc, strerror(errsv));
+                        stream_begin_failure = true;
+                        break;
+                     }
+
+                     //
+                     for(uint32_t index = 0; index < XRSR_DST_QTY_MAX; index++) {
+                        xrsr_dst_int_t *dst = &g_xrsr.routes[src].dsts[index];
+
+                        if(dst->handler == NULL) {
+                           continue;
+                        }
+                        errno = 0;
+                        int rc = write(dsts[index].pipe, buffer, chunk_size);
+                        if(rc != chunk_size) {
+                           int errsv = errno;
+                           XLOGD_ERROR("failed to write wave data - exp <%u> rxd <%d> <%s>", chunk_size, rc, strerror(errsv));
+                           stream_begin_failure = true;
+                           chunk_size = data_length; // to exit the while loop
+                           break;
+                        }
+                     }
+
+                     data_length -= chunk_size;
+                  }
+               }
+
+               // close the file handle and write side of the pipe
+               for(uint32_t index = 0; index < XRSR_DST_QTY_MAX; index++) {
+                  xrsr_dst_int_t *dst = &g_xrsr.routes[src].dsts[index];
+
+                  if(dst->handler == NULL) {
+                     continue;
+                  }
+                  close(dsts[index].pipe);
+                  dsts[index].pipe = -1;
+               }
+               close(fd);
+            }
+         }
       }
 
-      uint32_t keyword_begin    = (user_initiated || subsequent) ? 0 : dst->keyword_begin;
-      uint32_t keyword_duration = (user_initiated || subsequent) ? 0 : dst->keyword_duration;
-
-      // Make a single call to start streaming to all destinations
-      if(!xrsr_xraudio_stream_begin(g_xrsr.xrsr_xraudio_object, stream_id, session->xraudio_device_input, user_initiated, &xraudio_format, dsts, dst->stream_time_min, keyword_begin, keyword_duration, frame_duration, low_latency, low_cpu_util, subsequent)) {
+      if(stream_begin_failure) {
          for(uint32_t index = 0; index < XRSR_DST_QTY_MAX; index++) {
             if(dsts[index].pipe >= 0) {
                close(dsts[index].pipe);
@@ -2895,7 +3013,9 @@ bool xrsr_speech_stream_begin(const uuid_t uuid, xrsr_src_t src, uint32_t dst_in
             }
          }
          session->xraudio_device_input = XRAUDIO_DEVICE_INPUT_NONE;
-         XLOGD_ERROR("xrsr_xraudio_stream_begin failed");
+         if(xrsr_has_keyword_detector(src)) { // Need to restart the keyword detector again
+            xrsr_xraudio_keyword_detect_restart(g_xrsr.xrsr_xraudio_object);
+         }
          return(false);
       }
    }

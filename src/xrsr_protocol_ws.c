@@ -63,7 +63,7 @@ static bool        xrsr_ws_ocsp_response_check(SSL *ssl, OCSP_RESPONSE *ocsp_res
 static int g_xrsr_ws_ex_data_index;
 
 // This function kicks off the session
-void xrsr_protocol_handler_ws(xrsr_src_t src, bool retry, bool user_initiated, xraudio_input_format_t xraudio_format, xraudio_keyword_detector_result_t *detector_result, const char* transcription_in, bool low_latency, bool low_cpu_util) {
+void xrsr_protocol_handler_ws(xrsr_src_t src, bool retry, bool user_initiated, xraudio_input_format_t xraudio_format, xraudio_keyword_detector_result_t *detector_result, const char* transcription_in, const char *audio_file_in, bool low_latency, bool low_cpu_util) {
    xrsr_queue_msg_session_begin_t msg;
    msg.header.type     = XRSR_QUEUE_MSG_TYPE_SESSION_BEGIN;
    msg.src             = src;
@@ -81,11 +81,18 @@ void xrsr_protocol_handler_ws(xrsr_src_t src, bool retry, bool user_initiated, x
    }
    rdkx_timestamp_get_realtime(&msg.timestamp);
 
-   if (transcription_in != NULL) {
+   if(transcription_in != NULL) {
       strncpy(msg.transcription_in, transcription_in, sizeof(msg.transcription_in)-1);
       msg.transcription_in[sizeof(msg.transcription_in)-1] = '\0';
    } else {
       msg.transcription_in[0] = '\0';
+   }
+
+   if(audio_file_in != NULL) {
+      strncpy(msg.audio_file_in, audio_file_in, sizeof(msg.audio_file_in)-1);
+      msg.audio_file_in[sizeof(msg.audio_file_in)-1] = '\0';
+   } else {
+      msg.audio_file_in[0] = '\0';
    }
 
    xrsr_queue_msg_push(xrsr_msgq_fd_get(), (const char *)&msg, sizeof(msg));
@@ -553,7 +560,8 @@ bool xrsr_ws_audio_stream(xrsr_state_ws_t *ws, xrsr_src_t src, bool create_strea
 
    // Continue streaming audio to the websocket
    int pipe_fd_read = -1;
-   if(!xrsr_speech_stream_begin(ws->uuid, ws->audio_src, ws->dst_index, ws->xraudio_format, ws->user_initiated, ws->low_latency, ws->low_cpu_util, create_stream, subsequent, &pipe_fd_read)) {
+   const char *audio_file_in = (ws->is_session_by_file && !subsequent) ? ws->audio_file_in : NULL;
+   if(!xrsr_speech_stream_begin(ws->uuid, ws->audio_src, ws->dst_index, ws->xraudio_format, ws->user_initiated, ws->low_latency, ws->low_cpu_util, create_stream, subsequent, audio_file_in, &pipe_fd_read)) {
       XLOGD_ERROR("src <%s> xrsr_speech_stream_begin failed", xrsr_src_str(ws->audio_src));
       // perform clean up of the session
       xrsr_ws_speech_session_end(ws, XRSR_SESSION_END_REASON_ERROR_AUDIO_BEGIN);
@@ -840,6 +848,7 @@ void xrsr_ws_reset(xrsr_state_ws_t *ws) {
       ws->on_close              = false;
       ws->retry_cnt             = 1;
       ws->is_session_by_text    = false;
+      ws->is_session_by_file    = false;
       if(ws->audio_pipe_fd_read > -1) {
          close(ws->audio_pipe_fd_read);
          ws->audio_pipe_fd_read = -1;

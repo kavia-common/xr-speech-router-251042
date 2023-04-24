@@ -95,7 +95,7 @@ typedef struct {
    bool                         detect_resume;
 } xrsr_state_sdt_t;
 
-void xrsr_protocol_handler_sdt(xrsr_src_t src, bool retry, bool user_initiated, xraudio_input_format_t xraudio_format, xraudio_keyword_detector_result_t *detector_result, const char* transcription_in, bool low_latency, bool low_cpu_util);
+void xrsr_protocol_handler_sdt(xrsr_src_t src, bool retry, bool user_initiated, xraudio_input_format_t xraudio_format, xraudio_keyword_detector_result_t *detector_result, const char* transcription_in, const char* audio_file_in, bool low_latency, bool low_cpu_util);
 bool xrsr_sdt_init(xrsr_state_sdt_t *sdt, xrsr_sdt_params_t *params);
 void xrsr_sdt_term(xrsr_state_sdt_t *sdt);
 void xrsr_sdt_host_name_set(xrsr_state_sdt_t *sdt, const char *host_name);
@@ -104,7 +104,7 @@ void xrsr_sdt_handle_fds(xrsr_state_sdt_t *sdt, fd_set *readfds, fd_set *writefd
 bool xrsr_sdt_connect(xrsr_state_sdt_t *sdt, xrsr_url_parts_t *url_parts, xrsr_src_t audio_src, xraudio_input_format_t xraudio_format, bool user_initiated, bool is_retry, bool deferred, const char *sat_token, const char **query_strs);
 bool xrsr_sdt_conn_is_ready(xrsr_state_sdt_t *sdt);
 void xrsr_sdt_terminate(xrsr_state_sdt_t *sdt);
-bool xrsr_sdt_audio_stream(xrsr_state_sdt_t *sdt, xrsr_src_t src);
+bool xrsr_sdt_audio_stream(xrsr_state_sdt_t *sdt, xrsr_src_t src, const char *audio_file_in);
 int  xrsr_sdt_send_binary(xrsr_state_sdt_t *sdt, const uint8_t *buffer, uint32_t length);
 int  xrsr_sdt_send_text(xrsr_state_sdt_t *sdt, const uint8_t *buffer, uint32_t length);
 int  xrsr_sdt_read_pending(xrsr_state_sdt_t *sdt);
