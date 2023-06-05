@@ -654,7 +654,7 @@ void xrsr_http_handle_fds(xrsr_state_http_t *http, int size, fd_set *readfds, fd
                     curl_easy_getinfo(temp->easy_handle, CURLINFO_PRIMARY_IP, &primary_ip);
                     if(primary_ip && primary_ip[0] != '\0') {
                        errno_t safe_rc = -1;
-                       safe_rc = strncpy_s(temp->session_stats.server_ip, sizeof(temp->session_stats.server_ip), primary_ip, XRSR_SESSION_IP_LEN_MAX-1);
+                       safe_rc = strncpy_s(temp->session_stats.server_ip, sizeof(temp->session_stats.server_ip), primary_ip, sizeof(temp->session_stats.server_ip));
                        ERR_CHK(safe_rc);
                     }
                     curl_easy_getinfo(temp->easy_handle, CURLINFO_CONNECT_TIME, &temp->session_stats.time_connect);
